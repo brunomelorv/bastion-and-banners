@@ -1,0 +1,20 @@
+{
+  "name": "fantasy-td-autobattler",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Fantasy Tower Defense Auto Battler - MVP em TypeScript e Phaser 3",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "phaser": "^3.86.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2",
+    "vite": "^6.0.3"
+  }
+}

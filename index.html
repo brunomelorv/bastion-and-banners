@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Bastion & Banners — Fantasy Tower Defense Auto Battler</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Inter:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <!-- Top HUD -->
+      <header id="top-bar" class="top-bar hidden">
+        <div class="hud-group hud-identity">
+          <div id="hud-race-badge" class="race-badge"></div>
+          <div class="hud-race-text">
+            <span id="hud-race-name" class="race-title">Raça</span>
+            <span id="hud-phase-label" class="phase-pill">Preparação</span>
+          </div>
+        </div>
+
+        <div class="hud-group hud-metrics">
+          <div class="metric-card metric-gold" title="Ouro disponível">
+            <span class="metric-icon">🪙</span>
+            <div class="metric-values">
+              <span class="metric-label">Ouro</span>
+              <span id="hud-gold" class="metric-number">500</span>
+            </div>
+          </div>
+
+          <div class="metric-card metric-base" title="Vida da Base">
+            <span class="metric-icon">🏰</span>
+            <div class="metric-values">
+              <span class="metric-label">Base</span>
+              <div class="base-bar-wrap">
+                <div class="base-bar-bg">
+                  <div id="hud-base-bar" class="base-bar-fill" style="width: 100%"></div>
+                </div>
+                <span id="hud-base-hp" class="metric-sub">1000/1000</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="metric-card metric-wave" title="Wave atual">
+            <span class="metric-icon">⚔️</span>
+            <div class="metric-values">
+              <span class="metric-label">Wave</span>
+              <span id="hud-wave" class="metric-number">1 / 10</span>
+            </div>
+          </div>
+
+          <div class="metric-card metric-cap" title="Unidades posicionadas no campo">
+            <span class="metric-icon">🛡️</span>
+            <div class="metric-values">
+              <span class="metric-label">Exército</span>
+              <span id="hud-unit-cap" class="metric-number">0 / 12</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="hud-group hud-controls">
+          <button id="btn-speed" class="btn btn-secondary" title="Alternar velocidade de combate">
+            1x
+          </button>
+          <button id="btn-start-wave" class="btn btn-primary btn-wave">
+            Iniciar Wave 1
+          </button>
+          <button id="btn-mute" class="btn btn-ghost" title="Desligar som (tecla M)">🔊</button>
+          <button id="btn-restart-top" class="btn btn-ghost" title="Reiniciar partida">
+            ↺
+          </button>
+        </div>
+      </header>
+
+      <!-- Main Workspace -->
+      <main id="game-layout" class="game-layout hidden">
+        <section class="canvas-stage">
+          <div id="phaser-container" class="phaser-container"></div>
+          <div id="stage-banner" class="stage-banner hidden"></div>
+          <div id="rival-chip" class="rival-chip hidden">
+            <div class="rival-summary">
+              <span id="rival-name" class="rival-name"></span>
+              <div class="base-bar-bg"><div id="rival-base-bar" class="base-bar-fill" style="width: 100%"></div></div>
+              <span id="rival-info" class="rival-info"></span>
+            </div>
+            <div class="rival-actions">
+            <button id="btn-view" class="btn btn-secondary btn-chip" title="Setas esquerda e direita">Ver rival ▶</button>
+            <button id="btn-overview" class="btn btn-secondary btn-chip" title="Ver os dois reinos (seta para cima)">🗺️</button>
+            </div>
+          </div>
+          <div id="stage-hint" class="stage-hint">
+            Selecione uma unidade no painel direito e clique em qualquer ponto livre do campo para posicionar.
+          </div>
+        </section>
+
+        <aside id="side-panel" class="side-panel">
+          <!-- Wave / Arena Status Card -->
+          <section class="panel-section wave-preview-card">
+            <div class="panel-header">
+              <h3 id="preview-title">Próxima Wave</h3>
+              <span id="preview-badge" class="badge">Wave 1</span>
+            </div>
+            <p id="preview-desc" class="preview-desc"></p>
+            <div id="preview-enemies" class="preview-enemies"></div>
+          </section>
+
+          <!-- Unit Shop -->
+          <section id="shop-section" class="panel-section shop-section">
+            <div class="panel-header">
+              <h3>Recrutar Tropas</h3>
+              <span id="shop-passive-pill" class="passive-pill"></span>
+            </div>
+            <div id="unit-shop-list" class="unit-shop-list"></div>
+          </section>
+
+          <!-- Inspector (Hover or Selected Unit) -->
+          <section id="inspector-section" class="panel-section inspector-section">
+            <div class="panel-header">
+              <h3 id="inspector-title">Detalhes da Unidade</h3>
+              <span id="inspector-class-badge" class="badge hidden"></span>
+            </div>
+            <button id="btn-upgrade-unit" class="btn btn-upgrade hidden"></button>
+            <div id="inspector-body" class="inspector-body">
+              <p class="muted-hint">
+                Passe o mouse sobre uma tropa da loja ou clique em uma unidade no campo para inspecionar atributos e habilidades.
+              </p>
+            </div>
+            <div id="inspector-actions" class="inspector-actions hidden">
+              <button id="btn-move-unit" class="btn btn-secondary btn-sm">Reposicionar</button>
+              <button id="btn-sell-unit" class="btn btn-danger btn-sm">Vender</button>
+            </div>
+          </section>
+        </aside>
+      </main>
+
+      <!-- Screen: Race Selection -->
+      <div id="screen-race-select" class="overlay-screen">
+        <div class="modal-shell race-modal">
+          <div class="brand-header">
+            <div class="brand-crest">⚜️</div>
+            <h1>Bastion &amp; Banners</h1>
+            <p class="subtitle">
+              Fantasy Tower Defense Auto Battler — Escolha sua raça, resista às mesmas 10 waves que o reino rival e decida tudo na Arena.
+            </p>
+          </div>
+
+          <div id="race-cards-grid" class="race-cards-grid"></div>
+
+          <div id="difficulty-picker" class="difficulty-picker" role="group" aria-label="Dificuldade"></div>
+
+          <div class="race-modal-footer">
+            <div class="rules-summary">
+              <span>🪙 500 Ouro inicial</span>
+              <span>•</span>
+              <span>🛡️ Até 12 unidades</span>
+              <span>•</span>
+              <span>🐉 Chefes nas Waves 5 e 10</span>
+              <span>•</span>
+              <span>⚔️ Arena PvP Automática</span>
+            </div>
+            <button id="btn-confirm-race" class="btn btn-primary btn-lg" disabled>
+              Selecione uma Raça
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Screen: PvP Transition Overlay -->
+      <div id="screen-pvp-intro" class="overlay-screen hidden">
+        <div class="modal-shell pvp-intro-modal">
+          <span class="eyebrow-tag">FASE FINAL — ARENA PVP</span>
+          <h2>Confronto dos Exércitos</h2>
+          <p class="subtitle">
+            Sua cidadela sobreviveu às 10 waves! Os exércitos agora entram na Arena para um combate automático decisivo.
+          </p>
+          <div id="pvp-matchup" class="pvp-matchup"></div>
+          <div class="pvp-intro-actions">
+            <button id="btn-begin-pvp" class="btn btn-primary btn-lg">
+              Iniciar Batalha na Arena
+            </button>
+            <span id="pvp-countdown" class="countdown-hint">Iniciando automaticamente em 5s...</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Screen: End Game / PvP Result -->
+      <div id="screen-result" class="overlay-screen hidden">
+        <div class="modal-shell result-modal">
+          <div id="result-emblem" class="result-emblem">🏆</div>
+          <span id="result-eyebrow" class="eyebrow-tag">FIM DE PARTIDA</span>
+          <h2 id="result-title">Vitória!</h2>
+          <p id="result-subtitle" class="subtitle"></p>
+
+          <div id="result-stats" class="result-stats-grid"></div>
+          <div id="result-mvp" class="result-mvp hidden"></div>
+
+          <div class="result-actions">
+            <button id="btn-play-again" class="btn btn-primary btn-lg">
+              Nova Partida
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
