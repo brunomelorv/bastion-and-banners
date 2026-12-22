@@ -1,5 +1,6 @@
 import { BALANCE_CONFIG } from '../../data/balance';
 import { GridCell } from '../../data/types';
+import { Rng } from './Rng';
 
 export type TileKind = 'deployable' | 'spawn' | 'base';
 
@@ -23,7 +24,13 @@ export class MapLayout {
   readonly cols = BALANCE_CONFIG.grid.cols;
   readonly rows = BALANCE_CONFIG.grid.rows;
   readonly tileSize = BALANCE_CONFIG.grid.tileSize;
+  private rng: Rng = Math.random;
   private spawnSeq = Math.random();
+
+  setRng(rng: Rng): void {
+    this.rng = rng;
+    this.spawnSeq = rng();
+  }
 
   getTileKind(col: number, row: number): TileKind {
     if (row === SPAWN_ROW) return 'spawn';
@@ -53,6 +60,13 @@ export class MapLayout {
     return { col, row };
   }
 
+  /** Onde surge o guardião invocado com ouro: diante da cidadela ou, na Arena, atrás da linha de frente. */
+  getGuardianPos(arenaTeam?: 'player' | 'enemy'): WorldPoint {
+    const w = this.cols * this.tileSize;
+    if (!arenaTeam) return { x: w / 2, y: this.tileSize * 6.6 };
+    return { x: arenaTeam === 'player' ? w * 0.27 : w * 0.73, y: this.tileSize * 5 };
+  }
+
   /** Centro da cidadela, na borda sul do campo. */
   getBaseWorldPos(): WorldPoint {
     return {
@@ -71,7 +85,7 @@ export class MapLayout {
     if (isBoss) return { x: width / 2, y };
     this.spawnSeq = (this.spawnSeq + 0.618034) % 1;
     const { tdLaneMinX: min, tdLaneMaxX: max } = BALANCE_CONFIG.combat;
-    return { x: min + this.spawnSeq * (max - min), y: y + (Math.random() - 0.5) * 14 };
+    return { x: min + this.spawnSeq * (max - min), y: y + (this.rng() - 0.5) * 14 };
   }
 
   /**

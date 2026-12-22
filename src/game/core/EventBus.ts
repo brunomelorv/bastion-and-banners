@@ -4,9 +4,13 @@ import {
   BattleSummary,
   GamePhase,
   RaceId,
+  SpellVisual,
   TeamSide,
   UnitLevel,
 } from '../../data/types';
+
+import type { GuardianId } from '../../data/guardians';
+import type { OnlineStatus } from './GameController';
 
 export interface FloatingFeedbackEvent {
   x: number;
@@ -24,7 +28,8 @@ export interface AbilityFxEvent {
   color: number;
   effectType: AbilityEffectType;
   race?: RaceId;
-  empowered?: boolean; // magia de nível 2
+  empowered?: boolean; // magia de nível 2 ou 3
+  vfx?: SpellVisual;
   label: string;
 }
 
@@ -38,9 +43,10 @@ export interface RivalStatus {
   maxUnits: number;
   enemiesRemaining: number;
   fighting: boolean;
+  guardian: GuardianId | null;
 }
 
-export type ProjectileKind = 'arrow' | 'magic' | 'axe' | 'heal';
+export type ProjectileKind = 'arrow' | 'magic' | 'axe' | 'heal' | 'bomb';
 
 export interface ProjectileSnapshot {
   id: string;
@@ -70,6 +76,8 @@ export interface StateChangedPayload {
   selectedFieldUnitId: string | null;
   movingUnitId: string | null;
   enemiesRemaining: number;
+  guardian: GuardianId | null;
+  online: OnlineStatus | null;
   pvpPlayerAlive?: number;
   pvpRivalAlive?: number;
 }

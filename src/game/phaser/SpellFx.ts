@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { RaceId } from '../../data/types';
 import { AbilityFxEvent, ProjectileSnapshot } from '../core/EventBus';
+import { batSwarm, castSignature, elementalReaction, starRain } from './RaceSpells';
 
 const ADD = Phaser.BlendModes.ADD;
 /** As texturas de efeito são geradas em 2x; 0.5 = tamanho natural. */
@@ -28,7 +29,18 @@ const RACE_PARTICLE: Record<RaceId, string> = {
   vampires: 'fx_drop',
   elves: 'fx_leaf',
   paladins: 'fx_cross',
+  undead: 'fx_skull',
+  dwarves: 'fx_gear',
+  draconians: 'fx_flame',
+  demons: 'fx_flame',
+  elementals: 'fx_ice',
+  beasts: 'fx_claw',
+  darkelves: 'fx_drop',
+  celestials: 'fx_feather',
 };
+
+/** Magias desenhadas só pela assinatura, sem um efeito base por baixo. */
+const NO_BASE = new Set<AbilityFxEvent['effectType']>(['nova', 'summon', 'raise_dead', 'blood_sacrifice']);
 
 /** Efeitos visuais de magias, impactos e mortes. */
 export class SpellFx {
@@ -36,13 +48,14 @@ export class SpellFx {
   private trailColor = 0xffffff;
   /** instantes das magias recentes, para reduzir o brilho quando há muitas ao mesmo tempo */
   private recentCasts: number[] = [];
-  private dim = 1;
+  /** brilho dos efeitos sendo criados (menor com muitas magias juntas) */
+  dim = 1;
   private readonly projectiles = new Map<
     string,
     { body: Phaser.GameObjects.Image; glow: Phaser.GameObjects.Image }
   >();
 
-  constructor(private readonly scene: Phaser.Scene) {
+  constructor(readonly scene: Phaser.Scene) {
     this.trail = scene.add
       .particles(0, 0, 'fx_glow', {
         lifespan: 280,
@@ -81,7 +94,7 @@ export class SpellFx {
     this.scene.time.delayedCall(life + 80, () => emitter.destroy());
   }
 
-  private image(
+  image(
     x: number,
     y: number,
     key: string,
@@ -94,7 +107,7 @@ export class SpellFx {
     return img;
   }
 
-  private fade(
+  fade(
     target: Phaser.GameObjects.Image,
     duration: number,
     props: Record<string, unknown> = {},
@@ -112,12 +125,12 @@ export class SpellFx {
     });
   }
 
-  private flash(x: number, y: number, color: number, radius: number, duration = 240): void {
+  flash(x: number, y: number, color: number, radius: number, duration = 240): void {
     const img = this.image(x, y, 'fx_glow', color, 33).setScale((radius / 32) * TEX * 0.4);
     this.fade(img, duration, { scale: (radius / 32) * TEX });
   }
 
-  private groundRing(x: number, y: number, color: number, radius: number, duration: number, delay = 0): void {
+  groundRing(x: number, y: number, color: number, radius: number, duration: number, delay = 0): void {
     const s = (radius / 62) * TEX;
     const ring = this.image(x, y + 12, 'fx_ring', color, 6).setScale(s * 0.12, s * 0.12 * GROUND);
     const dim = this.dim;
@@ -130,7 +143,7 @@ export class SpellFx {
   }
 
   /** Círculo rúnico que surge no chão, gira e se desfaz. */
-  private runeCircle(x: number, y: number, color: number, radius: number, duration: number, spin = 90): void {
+  runeCircle(x: number, y: number, color: number, radius: number, duration: number, spin = 90): void {
     // O container achata o círculo; a imagem gira dentro dele
     const box = this.scene.add.container(x, y + 12).setScale(1, GROUND).setDepth(6);
     const s = (radius / 122) * TEX;
@@ -147,14 +160,14 @@ export class SpellFx {
     });
   }
 
-  private lightColumn(x: number, y: number, color: number, width: number, height: number, duration: number): void {
+  lightColumn(x: number, y: number, color: number, width: number, height: number, duration: number): void {
     const beam = this.image(x, y + 14, 'fx_beam', color, 32).setOrigin(0.5, 1);
     beam.setScale(width / 64, 0.1);
     this.scene.tweens.add({ targets: beam, scaleY: height / 160, duration: duration * 0.25, ease: 'Cubic.easeOut' });
     this.fade(beam, duration * 0.7, { scaleX: 0.05 }, 'Quad.easeIn', duration * 0.3);
   }
 
-  private slash(x: number, y: number, color: number, radius: number, from: number, sweep: number, duration: number, delay = 0): void {
+  slash(x: number, y: number, color: number, radius: number, from: number, sweep: number, duration: number, delay = 0): void {
     const s = (radius / 60) * TEX;
     const dim = this.dim;
     for (const [tint, k, a] of [[color, 1, 0.95], [0xffffff, 0.86, 0.6]] as const) {
@@ -178,6 +191,11 @@ export class SpellFx {
 
     // A camada extra de nível 2 só aparece enquanto a tela não estiver saturada
     if (ev.empowered && load < 3) this.ultimate(ev);
+    if (ev.vfx && (load < 5 || NO_BASE.has(ev.effectType))) {
+      castSignature(this, ev.vfx, ev);
+      // A camada base fica mais discreta para não encobrir a assinatura
+      this.dim *= 0.55;
+    }
     this.drawSpell(ev);
     this.dim = 1;
   }
@@ -270,6 +288,16 @@ export class SpellFx {
         break;
       }
 
+      case 'nova':
+        if (!ev.vfx) elementalReaction(this, x, y);
+        break;
+
+      case 'summon':
+      case 'raise_dead':
+      case 'blood_sacrifice':
+        this.groundRing(x, y, color, radius, 520);
+        break;
+
       case 'boss_slam': {
         this.scene.cameras.main.shake(320, 0.007);
         this.crack(x, y, color, radius);
@@ -313,52 +341,10 @@ export class SpellFx {
         }
         break;
       case 'vampires':
-        // Revoada de morcegos em espiral
-        for (let i = 0; i < 9; i++) {
-          const bat = this.image(x, y - 10, 'fx_bat', i % 2 ? color : 0xff2d55, 34, false).setScale(0.2);
-          const a0 = (i / 9) * Math.PI * 2;
-          const state = { t: 0 };
-          this.scene.tweens.add({
-            targets: state,
-            t: 1,
-            duration: 820,
-            delay: i * 28,
-            ease: 'Sine.easeOut',
-            onUpdate: () => {
-              const a = a0 + state.t * 3.6;
-              const d = 12 + state.t * r * 0.95;
-              bat.setPosition(x + Math.cos(a) * d, y - 12 - state.t * 30 + Math.sin(a) * d * GROUND);
-              bat.setScale(0.5, 0.5 * (0.6 + 0.4 * Math.sin(state.t * 40)));
-              bat.setAlpha(1 - state.t * state.t);
-            },
-            onComplete: () => bat.destroy(),
-          });
-        }
+        if (ev.vfx !== 'bats') batSwarm({ fx: this, scene: this.scene, x, y, r, color }, 9);
         break;
       case 'elves':
-        // Chuva de estrelas cadentes
-        for (let i = 0; i < 9; i++) {
-          const a = i * 2.4;
-          const d = r * 0.85 * Math.sqrt((i + 0.5) / 9);
-          const tx = x + Math.cos(a) * d;
-          const ty = y + 10 + Math.sin(a) * d * GROUND;
-          const star = this.image(tx + 70, ty - 190, 'fx_lance', i % 2 ? color : 0xffffff, 34)
-            .setScale(0.6)
-            .setRotation(Math.atan2(190, -70));
-          this.scene.tweens.add({
-            targets: star,
-            x: tx,
-            y: ty,
-            duration: 260,
-            delay: i * 45,
-            ease: 'Quad.easeIn',
-            onComplete: () => {
-              star.destroy();
-              this.flash(tx, ty, color, 26, 220);
-              this.burst(tx, ty, 'fx_spark', { color: [color, 0xffffff], count: 5, speed: [40, 110], life: 320, scale: [0.5, 0] });
-            },
-          });
-        }
+        if (ev.vfx !== 'starfall') starRain({ fx: this, scene: this.scene, x, y, r, color }, 9);
         break;
       case 'paladins':
         // Pilares de luz celestial
@@ -374,7 +360,7 @@ export class SpellFx {
   }
 
   /** Chão rachado incandescente. */
-  private crack(x: number, y: number, color: number, radius: number): void {
+  crack(x: number, y: number, color: number, radius: number): void {
     const box = this.scene.add.container(x, y + 14).setScale(1, GROUND).setDepth(3);
     const s = (radius / 118) * TEX;
     const dark = this.scene.add.image(0, 0, 'fx_crack').setTint(0x1a0a05).setScale(s * 1.1);
@@ -384,7 +370,7 @@ export class SpellFx {
     this.scene.tweens.add({ targets: dark, alpha: 0, duration: 900, delay: 1300, onComplete: () => box.destroy() });
   }
 
-  /** Transformação ao evoluir uma tropa para o nível 2. */
+  /** Transformação ao evoluir uma tropa de nível. */
   evolve(x: number, y: number, color: number, race?: RaceId): void {
     this.runeCircle(x, y, 0xffd84a, 62, 1300, 220);
     this.lightColumn(x, y, 0xffe9a0, 90, 260, 1100);
@@ -450,6 +436,12 @@ export class SpellFx {
       this.burst(x, y + 14, 'fx_cross', { color: [color, 0xffffff], count: 5, speed: [25, 60], angle: [-110, -70], life: 620, scale: [0.6, 0.2], spread: 12 });
       return;
     }
+    if (kind === 'bomb') {
+      this.flash(x, y, 0xffb13d, 40, 260);
+      this.burst(x, y, 'fx_flame', { color: [0xffe08a, 0xff6a1a], count: 6, speed: [40, 120], life: 380, scale: [0.7, 0.1], spin: true });
+      this.burst(x, y, 'fx_smoke', { color: 0x57504a, count: 3, speed: [15, 45], life: 560, scale: [0.3, 0.8], additive: false });
+      return;
+    }
     this.flash(x, y, color, empowered ? 48 : kind === 'magic' ? 30 : 18, 220);
     this.burst(x, y, 'fx_spark', { color: [color, 0xffffff], count: empowered ? 14 : 5, speed: [50, empowered ? 200 : 120], life: empowered ? 420 : 260, scale: [empowered ? 0.7 : 0.45, 0], spin: true });
     if (empowered) {
@@ -477,6 +469,13 @@ export class SpellFx {
     this.burst(x, y, 'fx_smoke', { color: 0x4c2a78, count: isBoss ? 18 : 6, speed: [12, isBoss ? 80 : 35], life: 800, scale: [0.4, isBoss ? 1.7 : 1], additive: false });
     this.groundRing(x, y, 0xa855f7, isBoss ? 120 : 34, 520);
     if (isBoss) this.lightColumn(x, y, 0xf97316, 110, 220, 1200);
+  }
+
+  /** Partículas dos estados que afetam uma tropa. */
+  statusTick(x: number, y: number, kind: 'burn' | 'poison' | 'freeze'): void {
+    if (kind === 'burn') this.burst(x, y, 'fx_flame', { color: [0xffe08a, 0xff6a1a], count: 1, speed: [25, 55], angle: [-105, -75], life: 480, scale: [0.6, 0.1], spread: 9 });
+    else if (kind === 'poison') this.burst(x, y, 'fx_bubble', { color: 0xa3e635, count: 1, speed: [15, 35], angle: [-105, -75], life: 620, scale: [0.35, 0.6], spread: 10 });
+    else this.burst(x, y, 'fx_spark', { color: 0xd9f6ff, count: 1, speed: [5, 20], life: 420, scale: [0.4, 0], spread: 12 });
   }
 
   /** Chefe entrando na segunda fase. */
@@ -537,7 +536,10 @@ export class SpellFx {
     let key = 'fx_glow';
     let scale = 0.17;
     let tint = 0xffffff;
-    if (p.kind === 'axe') {
+    if (p.kind === 'bomb') {
+      key = 'fx_bomb';
+      scale = 0.42;
+    } else if (p.kind === 'axe') {
       key = 'fx_axe';
       scale = p.empowered ? 0.62 : 0.46;
     } else if (p.empowered && p.race === 'vampires') {
@@ -552,7 +554,7 @@ export class SpellFx {
       tint = Phaser.Display.Color.ValueToColor(p.color).lighten(35).color;
       scale = 0.5;
     }
-    if (p.level === 2) {
+    if (p.level > 1) {
       glow.setScale(glow.scaleX * 1.6);
       if (key !== 'fx_bat') scale *= 1.35;
     }

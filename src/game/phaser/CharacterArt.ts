@@ -2,6 +2,9 @@ import { ENEMIES } from '../../data/enemies';
 import { RACES } from '../../data/races';
 import { RaceId, UnitClass, UnitLevel } from '../../data/types';
 import { UNIT_MAP } from '../../data/units';
+import { BONE, DARK_STEEL, STEEL, WOOD, at, ell, glowDot, line, paint, poly, rgba, rr, shade, type Ctx } from './ArtKit';
+import { drawBat, drawCreatureHead, drawElementBody, drawExtraWeapon, drawTurret, drawWhelp, drawWings } from './CreatureArt';
+import { ELITE, EXTRA_LOOKS } from './RaceLooks';
 
 /**
  * Desenho procedural dos personagens em Canvas 2D (sem dependência do Phaser),
@@ -9,8 +12,6 @@ import { UNIT_MAP } from '../../data/units';
  *
  * Sistema de coordenadas: origem nos pés, y negativo para cima, olhando para a direita.
  */
-
-type Ctx = CanvasRenderingContext2D;
 
 type Head =
   | 'bare'
@@ -30,9 +31,27 @@ type Head =
   | 'skullcap'
   | 'bandana'
   | 'skull'
-  | 'leafhelm';
+  | 'leafhelm'
+  | CreatureHead;
 
-type Body = 'plate' | 'robe' | 'leather' | 'bones' | 'bare';
+/** Cabeças não humanas, desenhadas em CreatureArt. */
+export type CreatureHead =
+  | 'wolf'
+  | 'tiger'
+  | 'bear'
+  | 'stag'
+  | 'harpy'
+  | 'dragon'
+  | 'demon'
+  | 'dwarf'
+  | 'halo'
+  | 'flame'
+  | 'ice'
+  | 'storm'
+  | 'water'
+  | 'wind';
+
+type Body = 'plate' | 'robe' | 'leather' | 'bones' | 'bare' | 'element';
 
 type Weapon =
   | 'axe'
@@ -50,9 +69,14 @@ type Weapon =
   | 'sunstaff'
   | 'orb'
   | 'banner'
-  | 'drum';
+  | 'drum'
+  | ExtraWeapon;
 
-interface Look {
+export type ExtraWeapon = 'cannon' | 'claws' | 'hammer' | 'wrench' | 'trident' | 'tankard' | 'scythe' | 'none';
+
+export type WingKind = 'bat' | 'feather' | 'light';
+
+export interface Look {
   skin: number;
   hair: number;
   primary: number;
@@ -71,6 +95,9 @@ interface Look {
   bulk?: number; // largura do corpo (1 = normal)
   /** insígnias de nível 2 da raça (asas, halo, ossos, pinturas) */
   regalia?: RaceId;
+  wings?: { kind: WingKind; color: number };
+  /** altura relativa (anões são mais baixos e largos) */
+  height?: number;
 }
 
 export interface Pose {
@@ -84,11 +111,6 @@ export const POSES: Pose[] = [
   ...[0, 0.25, 0.5, 0.75].map((t) => ({ kind: 'walk' as const, t })),
   ...[0, 0.33, 0.66, 1].map((t) => ({ kind: 'attack' as const, t })),
 ];
-
-const STEEL = 0xb8c4d4;
-const DARK_STEEL = 0x4b5566;
-const WOOD = 0x7a4a22;
-const BONE = 0xe8e0cc;
 
 const LOOKS: Record<string, Look> = {
   // ---------- Orcs ----------
@@ -133,6 +155,12 @@ const LOOKS: Record<string, Look> = {
   dark_warlock: { skin: 0x3b1d5c, hair: 0, primary: 0x6b21a8, secondary: 0x2e0f4d, trim: 0xd8b4fe, eyes: 0xe879f9, head: 'hood', body: 'robe', weapon: 'staff', glow: 0xc084fc },
   shadow_assassin: { skin: 0x4c4a78, hair: 0, primary: 0x312e81, secondary: 0x14123b, trim: 0x818cf8, eyes: 0xa5b4fc, head: 'maskhood', body: 'leather', weapon: 'dagger', glow: 0x818cf8, cape: 0x1e1b4b, dual: true },
   dread_necromancer: { skin: BONE, hair: 0, primary: 0x115e59, secondary: 0x062c2a, trim: 0x5eead4, eyes: 0x5eead4, head: 'skull', body: 'robe', weapon: 'skullstaff', glow: 0x5eead4, cape: 0x0b3b38 },
+  spectral_archer: { skin: 0xcdeef2, hair: 0, primary: 0x334155, secondary: 0x131c29, trim: 0x67e8f9, eyes: 0x67e8f9, head: 'hood', body: 'bones', weapon: 'bow', glow: 0x67e8f9, cape: 0x1e3a4a },
+  void_herald: { skin: 0x2a0d3d, hair: 0, primary: 0x3b0764, secondary: 0x12021f, trim: 0xe879f9, eyes: 0xf5a8ff, head: 'antlers', body: 'robe', weapon: 'orb', glow: 0xd946ef, cape: 0x1a0530 },
+  lich_veyra: { skin: BONE, hair: 0, primary: 0x155e75, secondary: 0x071c26, trim: 0xd9f6ff, eyes: 0x9be8ff, head: 'skull', body: 'robe', weapon: 'scythe', glow: 0x9be8ff, cape: 0x0b3345, bulk: 1.16, regalia: 'elementals' },
+  gua_spirit: { skin: 0xfff3d6, hair: 0xffffff, primary: 0xfffaf0, secondary: 0xf0c860, trim: 0xffd84a, eyes: 0xf59e0b, head: 'halo', body: 'robe', weapon: 'sunstaff', glow: 0xffe27a, wings: { kind: 'light', color: 0xffe9a8 } },
+  boss_azgaroth: { skin: 0x4a1a5e, hair: 0, primary: 0x1a0a22, secondary: 0x0a040e, trim: 0xff7a1a, eyes: 0xffe14a, head: 'demon', body: 'plate', weapon: 'greataxe', glow: 0xff4a1a, cape: 0x5b1010, bulk: 1.5, wings: { kind: 'bat', color: 0x3b0f4a } },
+  ...EXTRA_LOOKS,
   abyssal_knight: { skin: 0x3b0a0a, hair: 0, primary: 0x5b1616, secondary: 0x1c0606, trim: 0xf87171, eyes: 0xff5a36, head: 'hornhelm', body: 'plate', weapon: 'greatsword', glow: 0xef4444, cape: 0x450a0a, bulk: 1.18 },
 };
 
@@ -171,94 +199,38 @@ const EVOLVED: Record<string, Partial<Look>> = {
 function getLook(defId: string, level: UnitLevel): Look {
   const base = LOOKS[defId] ?? fallbackLook(defId);
   if (level === 1) return base;
-  return { ...base, ...EVOLVED[defId], regalia: UNIT_MAP[defId]?.race };
+  const race = UNIT_MAP[defId]?.race;
+  const elite = race && ELITE[race];
+  // Raças novas: a armadura de elite da raça, com a cor original da tropa nos detalhes
+  const evolved: Partial<Look> = EVOLVED[defId] ??
+    (elite && {
+      ...elite,
+      secondary: base.primary,
+      cape: base.cape ?? base.primary,
+      bulk: (base.bulk ?? 1) + 0.08,
+    }) ?? {};
+  const look: Look = { ...base, ...evolved, regalia: race };
+  if (level === 2) return look;
+  // Nível 3: a mesma armadura banhada em ouro e luz
+  return { ...look, trim: 0xfff1b0, secondary: 0xc9962e, cape: look.glow, bulk: (look.bulk ?? 1) + 0.06 };
 }
 
 // ==================== Utilidades de cor e forma ====================
-
-function shade(color: number, amount: number): string {
-  const target = amount > 0 ? 255 : 0;
-  const k = Math.abs(amount);
-  const ch = (shift: number) => {
-    const v = (color >> shift) & 0xff;
-    return Math.round(v + (target - v) * k);
-  };
-  return `rgb(${ch(16)},${ch(8)},${ch(0)})`;
-}
-
-function rgba(color: number, alpha: number): string {
-  return `rgba(${(color >> 16) & 0xff},${(color >> 8) & 0xff},${color & 0xff},${alpha})`;
-}
-
-/** Preenche o caminho atual com luz vindo de cima-esquerda e contorno escuro na própria cor. */
-function paint(c: Ctx, color: number, top: number, bottom: number, outline = 1.5): void {
-  const g = c.createLinearGradient(-6, top, 5, bottom);
-  g.addColorStop(0, shade(color, 0.32));
-  g.addColorStop(0.45, shade(color, 0));
-  g.addColorStop(1, shade(color, -0.42));
-  c.fillStyle = g;
-  if (outline > 0) {
-    c.lineWidth = outline * 2;
-    c.strokeStyle = shade(color, -0.8);
-    c.lineJoin = 'round';
-    c.stroke();
-  }
-  c.fill();
-}
-
-function poly(c: Ctx, pts: number[]): void {
-  c.beginPath();
-  c.moveTo(pts[0], pts[1]);
-  for (let i = 2; i < pts.length; i += 2) c.lineTo(pts[i], pts[i + 1]);
-  c.closePath();
-}
-
-function ell(c: Ctx, x: number, y: number, rx: number, ry: number, rot = 0): void {
-  c.beginPath();
-  c.ellipse(x, y, rx, ry, rot, 0, Math.PI * 2);
-}
-
-function rr(c: Ctx, x: number, y: number, w: number, h: number, r: number): void {
-  c.beginPath();
-  c.roundRect(x, y, w, h, r);
-}
-
-function line(c: Ctx, color: string, width: number, pts: number[]): void {
-  c.strokeStyle = color;
-  c.lineWidth = width;
-  c.lineCap = 'round';
-  c.lineJoin = 'round';
-  c.beginPath();
-  c.moveTo(pts[0], pts[1]);
-  for (let i = 2; i < pts.length; i += 2) c.lineTo(pts[i], pts[i + 1]);
-  c.stroke();
-}
-
-function glowDot(c: Ctx, x: number, y: number, r: number, color: number): void {
-  const g = c.createRadialGradient(x, y, 0, x, y, r * 2.6);
-  g.addColorStop(0, rgba(color, 0.85));
-  g.addColorStop(0.4, rgba(color, 0.35));
-  g.addColorStop(1, rgba(color, 0));
-  c.fillStyle = g;
-  ell(c, x, y, r * 2.6, r * 2.6);
-  c.fill();
-  c.fillStyle = shade(color, 0.7);
-  ell(c, x, y, r * 0.55, r * 0.55);
-  c.fill();
-}
-
-function at(c: Ctx, x: number, y: number, rot: number, draw: () => void): void {
-  c.save();
-  c.translate(x, y);
-  c.rotate(rot);
-  draw();
-  c.restore();
-}
 
 // ==================== Armas (mão na origem, lâmina para cima) ====================
 
 function drawWeapon(c: Ctx, w: Weapon, L: Look, pull: number): void {
   switch (w) {
+    case 'cannon':
+    case 'claws':
+    case 'hammer':
+    case 'wrench':
+    case 'trident':
+    case 'tankard':
+    case 'scythe':
+    case 'none':
+      drawExtraWeapon(c, w, L, pull);
+      break;
     case 'axe':
     case 'greataxe': {
       const len = w === 'axe' ? 17 : 24;
@@ -421,7 +393,7 @@ function drawWeapon(c: Ctx, w: Weapon, L: Look, pull: number): void {
       c.lineTo(19, -15 + pull * 2);
       c.quadraticCurveTo(9, -19, 1, -15);
       c.closePath();
-      paint(c, 0x1d4ed8, -36, -14, 1.2);
+      paint(c, L.cape ?? L.secondary, -36, -14, 1.2);
       c.fillStyle = shade(L.trim, 0.1);
       ell(c, 8, -25, 3.4, 3.4);
       c.fill();
@@ -523,7 +495,7 @@ function drawArm(c: Ctx, sx: number, sy: number, angle: number, L: Look): { x: n
   const hx = sx + Math.sin(angle) * len;
   const hy = sy + Math.cos(angle) * len;
   const sleeve =
-    L.body === 'bones' ? BONE : L.body === 'bare' ? L.skin : L.body === 'plate' ? L.primary : L.secondary;
+    L.body === 'bones' ? BONE : L.body === 'bare' || L.body === 'element' ? L.skin : L.body === 'plate' ? L.primary : L.secondary;
   const thin = L.body === 'bones';
   line(c, shade(sleeve, -0.8), thin ? 4 : 7.6, [sx, sy, hx, hy]);
   line(c, shade(sleeve, 0.05), thin ? 2 : 4.8, [sx, sy, hx, hy]);
@@ -549,6 +521,9 @@ function drawCape(c: Ctx, L: Look, sway: number): void {
 function drawTorso(c: Ctx, L: Look, b: number, sway: number): void {
   const w = 9 * b;
   switch (L.body) {
+    case 'element':
+      drawElementBody(c, L, sway);
+      break;
     case 'robe': {
       c.beginPath();
       c.moveTo(-w * 0.72, -27);
@@ -713,6 +688,7 @@ function dome(c: Ctx, color: number, drop: number, r = 10.6): void {
 }
 
 function drawHead(c: Ctx, L: Look, sway: number): void {
+  if (drawCreatureHead(c, L, sway, () => drawFace(c, L))) return;
   // Volumes atrás da cabeça
   if (L.head === 'longhair' || L.head === 'circlet' || L.head === 'slick') {
     c.beginPath();
@@ -966,6 +942,44 @@ function drawHead(c: Ctx, L: Look, sway: number): void {
   }
 }
 
+// ==================== Nível 3: ascensão ====================
+
+/** Mandala de luz e raios atrás do corpo. */
+function drawAscendedAura(c: Ctx, glow: number, pose: Pose): void {
+  const spin = pose.kind === 'attack' ? 0 : pose.t * (Math.PI / 6);
+  const g = c.createRadialGradient(0, -27, 6, 0, -27, 38);
+  g.addColorStop(0, rgba(0xfff1b0, 0.6));
+  g.addColorStop(0.6, rgba(glow, 0.32));
+  g.addColorStop(1, rgba(glow, 0));
+  c.fillStyle = g;
+  ell(c, 0, -27, 38, 38);
+  c.fill();
+  for (let i = 0; i < 12; i++) {
+    at(c, 0, -27, spin + (i * Math.PI) / 6, () => {
+      poly(c, [-1.8, -22, 0, i % 2 ? -32 : -38, 1.8, -22]);
+      c.fillStyle = rgba(i % 2 ? glow : 0xffe27a, 0.8);
+      c.fill();
+    });
+  }
+  c.beginPath();
+  c.arc(0, -27, 26, 0, Math.PI * 2);
+  c.strokeStyle = rgba(0xffe27a, 0.85);
+  c.lineWidth = 1.6;
+  c.stroke();
+}
+
+/** Coroa flutuante, sinal do nível máximo. */
+function drawAscendedCrown(c: Ctx, defId: string, pose: Pose): void {
+  const look = getLook(defId, 3);
+  const y = (defId === 'ele_stone' ? -62 : defId === 'drc_whelp' ? -58 : -66) * (look.height ?? 1);
+  at(c, 1, y + Math.sin(pose.t * Math.PI * 2) * 0.8, 0, () => {
+    glowDot(c, 0, -1, 7, 0xffd84a);
+    poly(c, [-7, 3, -8, -4, -3.6, -1, 0, -7, 3.6, -1, 8, -4, 7, 3]);
+    paint(c, 0xffd84a, -7, 3, 1.1);
+    glowDot(c, 0, -0.5, 1.4, look.glow);
+  });
+}
+
 // ==================== Insígnias de nível 2 ====================
 
 /** Adornos atrás do corpo: silhueta própria de cada raça evoluída. */
@@ -1029,6 +1043,87 @@ function drawRegaliaBack(c: Ctx, L: Look, flap: number): void {
         }
       }
       break;
+    case 'undead':
+      // Chamas-fantasma e costelas erguidas nas costas
+      for (const s of [-1, 1]) {
+        for (const [a, len] of [[0.55, 26], [1.05, 23], [1.55, 18]]) {
+          at(c, s * 4, -22, s * (a + flap * 0.4), () => {
+            line(c, shade(BONE, -0.7), 4, [0, 0, s * 3, -len * 0.6, 0, -len]);
+            line(c, shade(BONE, 0.1), 2, [0, 0, s * 3, -len * 0.6, 0, -len]);
+            glowDot(c, 0, -len - 2, 2.6, L.glow);
+          });
+        }
+      }
+      break;
+    case 'dwarves':
+      // Engrenagem e chaminés da forja
+      at(c, 0, -27, flap * 2, () => {
+        for (let i = 0; i < 10; i++) {
+          at(c, 0, 0, (i * Math.PI) / 5, () => {
+            rr(c, -3.4, -25, 6.8, 8, 1.4);
+            paint(c, 0xb98a3a, -25, -17, 1.2);
+          });
+        }
+        ell(c, 0, 0, 19, 19);
+        paint(c, 0xc9962e, -19, 19, 1.6);
+        ell(c, 0, 0, 13.5, 13.5);
+        paint(c, 0x57534e, -13, 13, 1.2);
+      });
+      for (const s of [-1, 1]) {
+        rr(c, s * 16 - 3, -46, 6, 20, 1.5);
+        paint(c, DARK_STEEL, -46, -26, 1.2);
+        glowDot(c, s * 16, -47, 3, L.glow);
+      }
+      break;
+    case 'draconians':
+      drawWings(c, 'bat', 0xc2410c, 1.12, flap);
+      for (const y of [-34, -27, -20]) {
+        poly(c, [-10, y - 3, -19, y - 5, -10, y + 4]);
+        paint(c, 0xffc24a, y - 5, y + 4, 1);
+      }
+      break;
+    case 'demons':
+      drawWings(c, 'bat', 0x2a0a12, 1.2, flap);
+      for (const s of [-1, 1]) for (const [x, y] of [[20, -46], [29, -34]]) glowDot(c, s * x, y - flap * 10, 2.6, 0xff4a1a);
+      break;
+    case 'elementals':
+      // Fragmentos dos quatro elementos em órbita
+      [0xff6a1a, 0x9be8ff, 0xc4a5ff, 0xd6a45a].forEach((col, i) => {
+        const a = (i * Math.PI) / 2 + 0.6 + flap * 3;
+        const x = Math.cos(a) * 27;
+        const y = -26 + Math.sin(a) * 23;
+        glowDot(c, x, y, 5, col);
+        poly(c, [x, y - 7, x + 4, y, x, y + 7, x - 4, y]);
+        paint(c, col, y - 7, y + 7, 1);
+      });
+      break;
+    case 'beasts':
+      // Juba espinhosa e garras espirituais
+      for (let i = 0; i < 9; i++) {
+        at(c, -2, -30, -2.3 + i * 0.5 + flap * 0.5, () => {
+          poly(c, [-4, -8, 0, -27 - (i % 2) * 5, 4, -8]);
+          paint(c, i % 2 ? L.primary : L.hair, -30, -8, 1.1);
+        });
+      }
+      for (const s of [-1, 1]) for (const d of [0, 5, 10]) line(c, rgba(L.glow, 0.7), 1.8, [s * (20 + d), -40 + d, s * (24 + d), -22 + d * 1.4]);
+      break;
+    case 'darkelves':
+      // Patas de aranha
+      for (const s of [-1, 1]) {
+        for (const [a, len] of [[-0.75, 27], [-0.2, 30], [0.4, 27]]) {
+          const kx = s * Math.cos(a) * len * 0.62;
+          const ky = -26 + Math.sin(a) * len * 0.8 - 8 - flap * 12;
+          const tx = s * (Math.cos(a) * len + 5);
+          const ty = ky + 21;
+          line(c, '#0a0612', 5, [s * 4, -24, kx, ky, tx, ty]);
+          line(c, shade(0x5b3a8c, 0), 2.8, [s * 4, -24, kx, ky, tx, ty]);
+          glowDot(c, kx, ky, 1.8, L.glow);
+        }
+      }
+      break;
+    case 'celestials':
+      drawWings(c, 'feather', 0xfff4cf, 1.25, flap);
+      break;
     case 'orcs':
       // Presas de besta e estandartes de guerra nas costas
       for (const s of [-1, 1]) {
@@ -1065,6 +1160,15 @@ function drawRegaliaFront(c: Ctx, L: Look): void {
       line(c, rgba(0xe11d1d, 0.9), 1.6, [-3.4, -33, 0, -31.4]);
       line(c, rgba(0xe11d1d, 0.9), 1.6, [-4, -30.6, -0.6, -29.4]);
     }
+  } else if (L.regalia === 'celestials') {
+    for (const [r, lw] of [[13, 2.4], [17, 1.2]]) {
+      c.beginPath();
+      c.ellipse(0, -55, r, r * 0.3, -0.05, 0, Math.PI * 2);
+      c.strokeStyle = rgba(0xfff0a8, 0.95);
+      c.lineWidth = lw;
+      c.stroke();
+    }
+    glowDot(c, 0, -60, 2.4, 0xffffff);
   } else if (L.regalia === 'elves') {
     for (const [x, y] of [[-14, -46], [16, -50], [-18, -30]]) glowDot(c, x, y, 1.5, L.glow);
   }
@@ -1105,6 +1209,9 @@ function buildRig(L: Look, pose: Pose): Rig {
   } else if (shooter) {
     rig.frontArm = 1.25;
     rig.frontWeapon = 0.15;
+  } else if (L.weapon === 'cannon') {
+    rig.frontArm = 1.3;
+    rig.frontWeapon = 0;
   } else if (L.weapon === 'orb') {
     rig.frontArm = 1.2;
     rig.frontWeapon = 0;
@@ -1145,6 +1252,13 @@ function buildRig(L: Look, pose: Pose): Rig {
       rig.lean = t < 0.5 ? -0.05 : 0.05;
       rig.shift = t < 0.5 ? 0 : -2;
     } else {
+      if (L.weapon === 'cannon') {
+        rig.frontArm = 1.35;
+        rig.frontWeapon = 0;
+        rig.pull = 1 - t;
+        rig.shift = t < 0.4 ? -4 : -1;
+        return rig;
+      }
       rig.frontArm = t < 0.2 ? 2.7 : lerp(2.3, 0.7, swing);
       rig.frontWeapon = t < 0.2 ? -0.75 : lerp(0.5, 2.0, swing);
       rig.backArm = lerp(0.2, 1.7, swing);
@@ -1179,15 +1293,19 @@ function drawHumanoid(c: Ctx, L: Look, pose: Pose): void {
   const rig = buildRig(L, pose);
   const b = L.bulk ?? 1;
   c.translate(rig.shift, 0);
+  if (L.height) c.scale(1.06, L.height);
 
   c.save();
   c.translate(0, rig.bob);
   c.rotate(rig.lean);
   drawRegaliaBack(c, L, rig.sway * 0.05);
+  if (L.wings) drawWings(c, L.wings.kind, L.wings.color, L.regalia ? 1.18 : 0.92, rig.sway * 0.06);
   drawCape(c, L, rig.sway);
   c.restore();
 
-  if (L.body !== 'robe') {
+  if (L.body === 'element') {
+    // Elementais flutuam: a base do corpo é desenhada junto do tronco
+  } else if (L.body !== 'robe') {
     drawLeg(c, -3.6 * b, rig.liftA, rig.legA * 0.6, L);
     drawLeg(c, 3.6 * b, rig.liftB, rig.legB * 0.6, L);
   } else {
@@ -1200,7 +1318,7 @@ function drawHumanoid(c: Ctx, L: Look, pose: Pose): void {
   c.rotate(rig.lean);
 
   // Mão de trás: arma quando há escudo ou par de armas; senão, braço livre
-  const melee = !['bow', 'crossbow', 'staff', 'skullstaff', 'leafstaff', 'sunstaff', 'orb', 'banner'].includes(L.weapon);
+  const melee = !['cannon', 'wrench', 'tankard', 'none', 'bow', 'crossbow', 'staff', 'skullstaff', 'leafstaff', 'sunstaff', 'orb', 'banner'].includes(L.weapon);
   const swingT = pose.kind === 'attack' ? pose.t : 0;
   if (L.shield) {
     const arm = pose.kind === 'attack' ? rig.frontArm : -0.5;
@@ -1243,13 +1361,11 @@ function drawHumanoid(c: Ctx, L: Look, pose: Pose): void {
 
 // ==================== Criaturas especiais ====================
 
-function drawGolem(c: Ctx, pose: Pose): void {
+function drawGolem(c: Ctx, pose: Pose, ROCK = 0x3f4c60, GLOW = 0x38bdf8): void {
   const phase = pose.t * Math.PI * 2;
   const walk = pose.kind === 'walk' ? Math.sin(phase) : 0;
   const atk = pose.kind === 'attack' ? Math.sin(Math.min(1, pose.t * 1.2) * Math.PI) : 0;
   const breathe = pose.kind === 'idle' ? Math.sin(phase) * 0.8 : -Math.abs(walk);
-  const ROCK = 0x3f4c60;
-  const GLOW = 0x38bdf8;
   const boulder = (pts: number[], top: number, bottom: number) => {
     poly(c, pts);
     paint(c, ROCK, top, bottom, 1.6);
@@ -1352,17 +1468,17 @@ function drawGargoyle(c: Ctx, pose: Pose): void {
   glowDot(c, 4, -42, 2, EYE);
 }
 
-function drawDragonLord(c: Ctx, pose: Pose): void {
+const MALAKOR = { SCALE: 0xa3201c, BELLY: 0xe0a94a, HORN: 0xf0dcb0, ARMOR: 0x33202a, GOLD: 0xfbbf24, WING: 0x6b1016 };
+const ANCESTRAL_DRAGON: typeof MALAKOR = {
+  SCALE: 0x14807a, BELLY: 0xe8dcae, HORN: 0xfff3cf, ARMOR: 0x1c3a4a, GOLD: 0x8bffe9, WING: 0x0b4a58,
+};
+
+function drawDragonLord(c: Ctx, pose: Pose, { SCALE, BELLY, HORN, ARMOR, GOLD, WING } = MALAKOR): void {
   const phase = pose.t * Math.PI * 2;
   const walk = pose.kind === 'walk' ? Math.sin(phase) : 0;
   const t = pose.kind === 'attack' ? pose.t : 0;
   const attacking = pose.kind === 'attack';
   const flap = attacking ? -0.25 + t * 0.4 : Math.sin(phase) * 0.12;
-  const SCALE = 0xa3201c;
-  const BELLY = 0xe0a94a;
-  const HORN = 0xf0dcb0;
-  const ARMOR = 0x33202a;
-  const GOLD = 0xfbbf24;
 
   // Asas
   for (const s of [-1, 1]) {
@@ -1375,7 +1491,7 @@ function drawDragonLord(c: Ctx, pose: Pose): void {
       c.quadraticCurveTo(s * 20, -3, s * 15, 10);
       c.quadraticCurveTo(s * 10, 2, 0, 12);
       c.closePath();
-      paint(c, 0x6b1016, -28, 10, 1.6);
+      paint(c, WING, -28, 10, 1.6);
       for (const [x, y] of [[37, 5], [26, 5], [15, 9]]) {
         line(c, shade(SCALE, -0.2), 1.8, [s * 12, -17, s * x, y]);
       }
@@ -1529,13 +1645,23 @@ export interface SheetSpec {
 }
 
 const HUMANOID_SHEET: SheetSpec = { frame: 92, footX: 0.46, footY: 0.82, res: 2 };
+/** Raças aladas precisam de um quadro mais largo para as asas abertas. */
+const WINGED_SHEET: SheetSpec = { frame: 112, footX: 0.5, footY: 0.8, res: 2 };
 const LARGE_SHEET: SheetSpec = { frame: 92, footX: 0.46, footY: 0.82, res: 2.6 };
+const LARGE_ENEMIES = ['obsidian_golem', 'armored_ogre', 'warlord_grukk', 'siege_colossus', 'lich_veyra', 'gua_golem'];
 const BOSS_SHEET: SheetSpec = { frame: 136, footX: 0.44, footY: 0.86, res: 2.6 };
 
 export function getSheetSpec(defId: string): SheetSpec {
-  if (defId === 'boss_malakor') return BOSS_SHEET;
-  if (defId === 'obsidian_golem' || defId === 'armored_ogre' || defId === 'warlord_grukk') return LARGE_SHEET;
-  return HUMANOID_SHEET;
+  if (defId === 'boss_malakor' || defId === 'gua_dragon') return BOSS_SHEET;
+  if (defId.startsWith('sum_')) return { ...HUMANOID_SHEET, res: 1.6 };
+  if (defId === 'boss_azgaroth') return { ...WINGED_SHEET, res: 2.8 };
+  if (defId === 'malakor_spawn' || defId === 'gua_spirit') return WINGED_SHEET;
+  if (LARGE_ENEMIES.includes(defId)) return LARGE_SHEET;
+  return isWinged(defId) ? WINGED_SHEET : HUMANOID_SHEET;
+}
+
+function isWinged(defId: string): boolean {
+  return ['draconians', 'demons', 'celestials'].includes(UNIT_MAP[defId]?.race);
 }
 
 function fallbackLook(defId: string): Look {
@@ -1556,11 +1682,21 @@ function fallbackLook(defId: string): Look {
 /** Desenha o personagem com os pés na origem atual do contexto. */
 export function drawCharacter(c: Ctx, defId: string, pose: Pose, level: UnitLevel = 1): void {
   c.save();
+  if (level === 3) drawAscendedAura(c, getLook(defId, level).glow, pose);
   if (defId === 'boss_malakor') drawDragonLord(c, pose);
+  else if (defId === 'gua_dragon') drawDragonLord(c, pose, ANCESTRAL_DRAGON);
+  else if (defId === 'gua_golem') drawGolem(c, pose, 0x4a7a62, 0x7dffa8);
   else if (defId === 'obsidian_golem') drawGolem(c, pose);
+  else if (defId === 'siege_colossus') drawGolem(c, pose, 0x5f564e, 0xff7a1a);
+  else if (defId === 'malakor_spawn') drawWhelp(c, pose, 2);
   else if (defId === 'gargoyle') drawGargoyle(c, pose);
+  else if (defId === 'drc_whelp') drawWhelp(c, pose, level);
+  else if (defId === 'sum_bat') drawBat(c, pose);
+  else if (defId === 'sum_turret') drawTurret(c, pose);
+  else if (defId === 'ele_stone') drawGolem(c, pose, level > 1 ? 0x6b5a48 : 0x8a7256, level > 1 ? 0xffc24a : 0xa3e635);
   else drawHumanoid(c, getLook(defId, level), pose);
   c.restore();
+  if (level === 3) drawAscendedCrown(c, defId, pose);
 }
 
 const portraitCache = new Map<string, string>();
@@ -1573,10 +1709,11 @@ export function getPortraitUrl(defId: string, level: UnitLevel = 1, size = 96): 
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = size;
   const c = canvas.getContext('2d')!;
-  const boss = defId === 'boss_malakor';
-  const view = boss ? 84 : level === 2 ? 70 : 58;
+  const boss = defId === 'boss_malakor' || defId === 'gua_dragon';
+  const winged = defId === 'drc_whelp' || defId === 'malakor_spawn' || defId === 'boss_azgaroth' || defId === 'gua_spirit' || (level > 1 && isWinged(defId));
+  const view = boss ? 84 : winged ? 88 : level > 1 ? 70 : 58;
   c.scale(size / view, size / view);
-  c.translate(view * 0.46, boss ? 82 : level === 2 ? 69 : 61);
+  c.translate(view * (winged ? 0.5 : 0.46), boss ? 82 : winged ? 76 : level > 1 ? 69 : 61);
   drawCharacter(c, defId, POSES[0], level);
   const url = canvas.toDataURL();
   portraitCache.set(key, url);

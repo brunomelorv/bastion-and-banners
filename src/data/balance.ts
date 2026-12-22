@@ -2,16 +2,32 @@ export const BALANCE_CONFIG = {
   economy: {
     startingGold: 500,
     sellRefundRatio: 0.7,
-    maxUnitsOnField: 12,
+    maxUnitsOnField: 20,
   },
   upgrade: {
-    costRatio: 2.5, // custo da evolução em relação ao preço da tropa
+    /** Mortos-vivos e Demônios: a passiva cresce com a tropa */
+    passiveMultiplier: { 2: 1.6, 3: 2 },
+    costRatio: { 1: 2.5, 2: 4.5 }, // custo para sair de cada nível, em relação ao preço da tropa
     hpMultiplier: 1.55,
     damageMultiplier: 1.4,
     attackSpeedMultiplier: 1.1,
     moveSpeedMultiplier: 1.08,
     rangeMultiplier: 1.08, // apenas tropas à distância
-    scale: 1.14,
+    scale: { 1: 1, 2: 1.14, 3: 1.24 },
+    /** nível 3, sobre os atributos do nível 2 */
+    ascended: {
+      hpMultiplier: 1.4,
+      damageMultiplier: 1.35,
+      attackSpeedMultiplier: 1.06,
+      abilityPower: 1.25,
+      abilityRadius: 1.1,
+      abilityCooldown: 0.85,
+      /** ajuste de vida e dano por raça, para as 12 se equilibrarem na Arena no nível 3 */
+      raceFactor: {
+        orcs: 1.04, vampires: 1.165, elves: 0.973, paladins: 1.012, undead: 1.028, dwarves: 0.977,
+        draconians: 0.955, demons: 0.921, elementals: 0.906, beasts: 1.061, darkelves: 1.049, celestials: 0.902,
+      },
+    },
     ability: {
       cooldownMultiplier: 0.88,
       radiusMultiplier: 1.25,

@@ -1,9 +1,29 @@
-export type RaceId = 'orcs' | 'vampires' | 'elves' | 'paladins';
+export type RaceId =
+  | 'orcs'
+  | 'vampires'
+  | 'elves'
+  | 'paladins'
+  | 'undead'
+  | 'dwarves'
+  | 'draconians'
+  | 'demons'
+  | 'elementals'
+  | 'beasts'
+  | 'darkelves'
+  | 'celestials';
+
+export type ElementId = 'fire' | 'ice' | 'storm' | 'earth';
+
+/** Assinatura visual de uma magia (ver RaceSpells). */
+export type SpellVisual =
+  | 'meteor' | 'fire' | 'breath' | 'hellfire' | 'portal' | 'blood' | 'bats'
+  | 'blizzard' | 'lightning' | 'water' | 'wind' | 'quake' | 'forge' | 'cannon'
+  | 'souls' | 'shadow' | 'venom' | 'howl' | 'claws' | 'judgement' | 'wings' | 'starfall';
 
 export type UnitClass = 'tank' | 'dps' | 'healer' | 'ranged' | 'support' | 'assassin';
 
 /** Nível da tropa: 1 ao recrutar, 2 após a evolução paga. */
-export type UnitLevel = 1 | 2;
+export type UnitLevel = 1 | 2 | 3;
 
 export type AttackType = 'melee' | 'ranged' | 'magic' | 'heal';
 
@@ -27,7 +47,19 @@ export type AbilityEffectType =
   | 'buff_aura'
   | 'debuff_hex'
   | 'shadow_strike'
-  | 'boss_slam';
+  | 'boss_slam'
+  | 'nova'
+  | 'summon'
+  | 'raise_dead'
+  | 'blood_sacrifice';
+
+/** Efeito persistente aplicado aos inimigos atingidos por uma magia. */
+export interface StatusRider {
+  /** burn/poison: dano por segundo; slow/vulnerable/weaken: fração; freeze: imobiliza */
+  kind: 'burn' | 'poison' | 'slow' | 'freeze' | 'vulnerable' | 'weaken';
+  value: number;
+  duration: number;
+}
 
 export interface SpecialAbilityDef {
   id: string;
@@ -39,7 +71,14 @@ export interface SpecialAbilityDef {
   radius?: number; // px (para efeitos em área)
   duration?: number; // segundos (para buffs, debuffs, escudos)
   color: number;
-  empowered?: boolean; // versão de nível 2, com efeito extra
+  empowered?: boolean; // versão de nível 2 ou 3, com efeito extra
+  /** nível 3: a magia já começa a batalha pronta */
+  primed?: boolean;
+  vfx?: SpellVisual;
+  rider?: StatusRider;
+  summonId?: string;
+  summonCount?: number;
+  stealth?: number; // segundos invisível após o golpe
 }
 
 export interface RacialPassiveDef {
@@ -54,11 +93,33 @@ export interface RacialPassiveDef {
   critMultiplier?: number;
   damageReduction?: number; // 0..1
   healPowerMultiplier?: number;
+  moveSpeedMultiplier?: number;
+  /** dano extra máximo conforme a vida cai (0.35 = +35% com a vida no fim) */
+  rageDamage?: number;
+  /** fração da vida máxima regenerada por segundo */
+  regenPerSecond?: number;
+  /** volta uma vez por batalha com esta fração da vida */
+  reviveHpRatio?: number;
+  /** vida extra das estruturas construídas */
+  structureMultiplier?: number;
+  /** fração do dano repetida como queimadura */
+  burnOnHit?: number;
+  /** raio das magias em área */
+  areaMultiplier?: number;
+  /** dano extra por aliado morto (até 5) */
+  allyDeathDamage?: number;
+  /** elementos diferentes no mesmo alvo causam uma reação com esta fração do dano */
+  elementalCombo?: number;
+  /** dano extra contra alvos sem aliados por perto */
+  isolatedDamage?: number;
+  /** escudo periódico, como fração da vida máxima */
+  wardShield?: number;
 }
 
 export interface RaceDef {
   id: RaceId;
   name: string;
+  shortName: string;
   epithet: string;
   description: string;
   playstyle: string;
@@ -85,7 +146,13 @@ export interface UnitDef {
   attackType: AttackType;
   ability: SpecialAbilityDef;
   description: string;
-  weaponTag: 'axe' | 'shield' | 'staff' | 'bow' | 'dagger' | 'banner' | 'sword' | 'orb';
+  weaponTag: 'axe' | 'shield' | 'staff' | 'bow' | 'dagger' | 'banner' | 'sword' | 'orb' | 'cannon';
+  /** cor dos projéteis, se diferente da cor da raça */
+  tint?: number;
+  /** paira no ar: ataques corpo a corpo podem errar */
+  hovers?: boolean;
+  element?: ElementId;
+  deathBlast?: { radius: number; damage: number };
 }
 
 /** Segunda fase de um chefe, disparada uma única vez ao cair abaixo de `hpRatio`. */
@@ -161,12 +228,15 @@ export interface ArmySnapshot {
   ownerName: string;
   raceId: RaceId;
   units: SerializedUnitPlacement[];
+  guardian: string | null;
   totalGoldValue: number;
 }
 
 export interface BattleSummary {
   outcome: 'victory' | 'defeat';
-  reason: 'base_destroyed' | 'rival_destroyed' | 'pvp_victory' | 'pvp_defeat';
+  reason: 'base_destroyed' | 'rival_destroyed' | 'pvp_victory' | 'pvp_defeat' | 'opponent_left';
+  online: boolean;
+  totalWaves: number;
   difficultyName: string;
   wavesCompleted: number;
   playerRace: RaceId;

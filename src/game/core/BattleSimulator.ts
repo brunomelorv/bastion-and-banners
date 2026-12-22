@@ -1,8 +1,10 @@
 import { BALANCE_CONFIG } from '../../data/balance';
-import { BossPhaseDef } from '../../data/types';
+import { SUMMONS } from '../../data/summons';
+import { BossPhaseDef, SpecialAbilityDef, StatusRider } from '../../data/types';
 import { CombatUnit } from './CombatUnit';
 import { EventBus, ProjectileSnapshot } from './EventBus';
 import { MapLayout } from './MapLayout';
+import { Rng } from './Rng';
 
 interface ActiveProjectile {
   id: string;
@@ -16,6 +18,7 @@ interface ActiveProjectile {
   color: number;
   kind: ProjectileSnapshot['kind'];
   empowered: boolean;
+  rider?: StatusRider;
   isHeal?: boolean;
   healAmount?: number;
 }
@@ -29,10 +32,19 @@ export interface SimulatorCallbacks {
 
 let projectileSeq = 1;
 
-function shuffled<T>(items: T[]): T[] {
+/** Intervalo entre os pulsos de queimadura, veneno e regeneração. */
+const EFFECT_PULSE = 0.5;
+const WARD_INTERVAL = 8;
+const MAX_SUMMONS_PER_OWNER = 4;
+const HOVER_DODGE = 0.25;
+const SACRIFICE_RATIO = 0.15;
+const SACRIFICE_BUFF = 0.25;
+const ISOLATION_RADIUS = 110;
+
+function shuffled<T>(items: T[], rng: Rng): T[] {
   const out = [...items];
   for (let i = out.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = Math.floor(rng() * (i + 1));
     [out[i], out[j]] = [out[j], out[i]];
   }
   return out;
@@ -44,21 +56,37 @@ export class BattleSimulator {
   private elapsed = 0;
   /** unidades do passo atual, para efeitos que atingem uma área (explosões) */
   private field: CombatUnit[] = [];
+  /** todas as unidades recebidas neste passo, inclusive as mortas (para ressurreições) */
+  private roster: CombatUnit[] = [];
+  private summons: CombatUnit[] = [];
+  private rng: Rng = Math.random;
 
   constructor(
     private readonly map: MapLayout,
     private readonly events: EventBus
   ) {}
 
+  /** Sorteios repetíveis, para os dois lados de uma partida online verem o mesmo combate. */
+  setRng(rng: Rng): void {
+    this.rng = rng;
+  }
+
   setMode(mode: 'td' | 'pvp'): void {
     this.mode = mode;
     this.projectiles = [];
+    this.summons = [];
   }
 
   /** Limpa o estado de combate no início/fim de cada wave. */
   resetRound(): void {
     this.projectiles = [];
+    this.summons = [];
     this.elapsed = 0;
+  }
+
+  /** Criaturas e estruturas temporárias dos dois lados. */
+  getSummons(): CombatUnit[] {
+    return this.summons;
   }
 
   getProjectiles(): ProjectileSnapshot[] {
@@ -78,19 +106,22 @@ export class BattleSimulator {
 
   update(dt: number, units: CombatUnit[], callbacks: SimulatorCallbacks): void {
     this.elapsed += dt;
-    const aliveUnits = units.filter((u) => u.alive);
+    this.roster = units;
+    this.summons = this.summons.filter((u) => u.alive);
+    const aliveUnits = [...units, ...this.summons].filter((u) => u.alive);
     this.field = aliveUnits;
 
     // 1. Atualiza timers de todas as unidades vivas
     for (const unit of aliveUnits) {
       unit.tickTimers(dt);
+      this.tickEffects(dt, unit, callbacks);
     }
 
     // 2. Executa comportamento de cada unidade. Na Arena a ordem é sorteada a cada
     // passo: com ordem fixa, um dos lados sempre agiria primeiro e levaria vantagem.
-    const turnOrder = this.mode === 'pvp' ? shuffled(aliveUnits) : aliveUnits;
+    const turnOrder = this.mode === 'pvp' ? shuffled(aliveUnits, this.rng) : aliveUnits;
     for (const unit of turnOrder) {
-      if (!unit.alive) continue;
+      if (!unit.alive || unit.hasStatus('freeze')) continue;
 
       if (this.mode === 'td' && unit.isWaveEnemy) {
         this.updateWaveEnemy(dt, unit, aliveUnits, callbacks);
@@ -106,6 +137,98 @@ export class BattleSimulator {
     this.updateProjectiles(dt, callbacks);
   }
 
+  /** Efeitos periódicos: duração de invocações, queimadura, veneno, regeneração e escudo racial. */
+  private tickEffects(dt: number, unit: CombatUnit, callbacks: SimulatorCallbacks): void {
+    if (unit.owner && (unit.lifetime -= dt) <= 0) {
+      unit.alive = false;
+      this.emitDeath(unit);
+      return;
+    }
+
+    if (unit.passive.wardShield) {
+      unit.wardClock -= dt;
+      if (unit.wardClock <= 0) {
+        unit.wardClock = WARD_INTERVAL;
+        unit.addShield(unit.maxHp * unit.passive.wardShield, WARD_INTERVAL);
+      }
+    }
+
+    unit.effectClock += dt;
+    if (unit.effectClock < EFFECT_PULSE) return;
+    unit.effectClock -= EFFECT_PULSE;
+    if (unit.passive.regenPerSecond) {
+      unit.heal(unit.maxHp * unit.passive.regenPerSecond * EFFECT_PULSE * this.healFatigue());
+    }
+    for (const s of [...unit.statuses]) {
+      if ((s.kind === 'burn' || s.kind === 'poison') && s.source) {
+        this.applyDirectDamage(s.source, unit, Math.max(1, s.value * EFFECT_PULSE), false, callbacks, true);
+      }
+    }
+  }
+
+  private applyRider(source: CombatUnit, target: CombatUnit, rider: StatusRider | undefined): void {
+    if (!rider || !target.alive) return;
+    // Chefes não podem ser imobilizados, apenas ficam lentos
+    if (rider.kind === 'freeze' && target.isBoss) {
+      target.addStatus({ kind: 'slow', value: 0.3, remaining: rider.duration });
+      return;
+    }
+    target.addStatus({ kind: rider.kind, value: rider.value, remaining: rider.duration, source });
+  }
+
+  private summon(owner: CombatUnit, ab: SpecialAbilityDef, count: number): boolean {
+    const def = SUMMONS[ab.summonId ?? ''];
+    if (!def) return false;
+    const active = this.summons.filter((u) => u.alive && u.owner === owner).length;
+    const n = Math.min(count, MAX_SUMMONS_PER_OWNER - active);
+    if (n <= 0) return false;
+    const power = ab.empowered ? 1.4 : 1;
+    // À frente do invocador: norte no campo, na direção do inimigo na Arena
+    const forward = this.mode === 'pvp' ? { x: owner.team === 'player' ? 46 : -46, y: 0 } : { x: 0, y: -46 };
+    for (let i = 0; i < n; i++) {
+      const side = (i - (n - 1) / 2) * 44;
+      const x = owner.x + forward.x + (forward.x ? 0 : side);
+      const y = owner.y + forward.y + (forward.x ? side : 0);
+      const { canvasWidth: w, canvasHeight: h } = BALANCE_CONFIG.grid;
+      this.summons.push(
+        CombatUnit.fromSummon(def, owner, Math.max(24, Math.min(w - 24, x)), Math.max(40, Math.min(h - 24, y)), power)
+      );
+    }
+    return true;
+  }
+
+  /** Inimigo com mais vizinhos dentro do raio: o melhor ponto para uma magia em área. */
+  private findCluster(caster: CombatUnit, enemies: CombatUnit[], radius: number): CombatUnit | null {
+    let best: CombatUnit | null = null;
+    let bestCount = 0;
+    for (const e of enemies) {
+      if (this.dist(caster, e) > caster.attackRange + 40) continue;
+      const count = enemies.filter((o) => this.dist(e, o) <= radius).length;
+      if (count > bestCount) {
+        best = e;
+        bestCount = count;
+      }
+    }
+    return best;
+  }
+
+  private castFx(caster: CombatUnit, ab: SpecialAbilityDef, x: number, y: number, radius: number): void {
+    this.events.emit('abilityFx', {
+      x,
+      y,
+      targetX: caster.x,
+      targetY: caster.y,
+      radius,
+      color: ab.color,
+      race: caster.race,
+      empowered: ab.empowered,
+      vfx: ab.vfx,
+      effectType: ab.effectType,
+      label: ab.name,
+    });
+    this.events.emit('floatingFeedback', { x: caster.x, y: caster.y - 34, text: ab.name, kind: 'ability' });
+  }
+
   private updateWaveEnemy(
     dt: number,
     enemy: CombatUnit,
@@ -117,7 +240,7 @@ export class BattleSimulator {
       return;
     }
 
-    const defenders = allAlive.filter((u) => u.team === 'player');
+    const defenders = allAlive.filter((u) => u.alive && u.team === 'player' && !u.hasStatus('stealth'));
     const fellowEnemies = allAlive.filter((u) => u.team === 'enemy');
 
     // Habilidade especial de inimigos especiais / Boss
@@ -255,7 +378,7 @@ export class BattleSimulator {
     callbacks: SimulatorCallbacks
   ): void {
     const allies = allAlive.filter((u) => u.team === unit.team);
-    const enemies = allAlive.filter((u) => u.alive && u.team !== unit.team && this.canReach(unit, u));
+    const enemies = allAlive.filter((u) => u.alive && u.team !== unit.team && !u.hasStatus('stealth') && this.canReach(unit, u));
 
     if (enemies.length === 0) {
       if (this.mode === 'td') {
@@ -436,6 +559,7 @@ export class BattleSimulator {
             remaining: ab.duration ?? 3.5,
             sourceId: caster.id,
           });
+          this.applyRider(caster, e, ab.rider);
         }
         this.events.emit('abilityFx', {
           x: caster.x,
@@ -444,6 +568,7 @@ export class BattleSimulator {
           color: ab.color,
           race: caster.race,
           empowered: ab.empowered,
+          vfx: ab.vfx,
           effectType: ab.effectType,
           label: ab.name,
         });
@@ -474,6 +599,7 @@ export class BattleSimulator {
           color: ab.color,
           race: caster.race,
           empowered: ab.empowered,
+          vfx: ab.vfx,
           effectType: ab.effectType,
           label: ab.name,
         });
@@ -487,6 +613,7 @@ export class BattleSimulator {
         for (const target of hits) {
           const dmg = Math.round(caster.getEffectiveDamage() * ab.power);
           this.applyDirectDamage(caster, target, dmg, false, callbacks);
+          this.applyRider(caster, target, ab.rider);
           if (ab.empowered) {
             target.addStatus({ kind: 'slow', value: extra.cleaveSlow, remaining: extra.cleaveSlowDuration });
           }
@@ -509,6 +636,7 @@ export class BattleSimulator {
           color: ab.color,
           race: caster.race,
           empowered: ab.empowered,
+          vfx: ab.vfx,
           effectType: ab.effectType,
           label: ab.name,
         });
@@ -556,6 +684,7 @@ export class BattleSimulator {
             color: ab.color,
             race: caster.race,
             empowered: ab.empowered,
+            vfx: ab.vfx,
             effectType: ab.effectType,
             label: ab.name,
           });
@@ -591,13 +720,14 @@ export class BattleSimulator {
           color: ab.color,
           race: caster.race,
           empowered: ab.empowered,
+          vfx: ab.vfx,
           effectType: ab.effectType,
           label: ab.name,
         });
 
         for (const target of inRange) {
           const dmg = Math.round(caster.getEffectiveDamage() * ab.power);
-          this.spawnProjectile(caster, target, dmg, false, ab.color, true);
+          this.spawnProjectile(caster, target, dmg, false, ab.color, true, ab.rider);
         }
         return true;
       }
@@ -614,7 +744,7 @@ export class BattleSimulator {
         for (const ally of nearbyAllies) {
           ally.addStatus({ kind: 'damage_buff', value: ab.power, remaining: duration });
           ally.addStatus({ kind: 'speed_buff', value: ab.power, remaining: duration });
-          if (caster.race === 'paladins') {
+          if (caster.race === 'paladins' || caster.race === 'celestials') {
             ally.addShield(55, duration);
           }
           if (ab.empowered) {
@@ -630,6 +760,7 @@ export class BattleSimulator {
           color: ab.color,
           race: caster.race,
           empowered: ab.empowered,
+          vfx: ab.vfx,
           effectType: ab.effectType,
           label: ab.name,
         });
@@ -655,6 +786,7 @@ export class BattleSimulator {
         for (const e of affected) {
           e.addStatus({ kind: 'slow', value: 0.35, remaining: duration });
           e.addStatus({ kind: 'vulnerable', value: ab.power, remaining: duration });
+          this.applyRider(caster, e, ab.rider);
           if (ab.empowered) {
             const dmg = Math.round(caster.getEffectiveDamage() * extra.hexDamage);
             this.applyDirectDamage(caster, e, dmg, false, callbacks);
@@ -668,6 +800,7 @@ export class BattleSimulator {
           color: ab.color,
           race: caster.race,
           empowered: ab.empowered,
+          vfx: ab.vfx,
           effectType: ab.effectType,
           label: ab.name,
         });
@@ -694,7 +827,7 @@ export class BattleSimulator {
         caster.facing = target.x >= caster.x ? 1 : -1;
         caster.attackAnimTimer = BALANCE_CONFIG.combat.attackAnimDuration;
 
-        const isCrit = Math.random() < Math.min(0.85, caster.critChance + 0.25);
+        const isCrit = this.rng() < Math.min(0.85, caster.critChance + 0.25);
         const dmg = Math.round(
           caster.getEffectiveDamage() * ab.power * (isCrit ? caster.critMultiplier : 1)
         );
@@ -708,11 +841,79 @@ export class BattleSimulator {
           color: ab.color,
           race: caster.race,
           empowered: ab.empowered,
+          vfx: ab.vfx,
           effectType: ab.effectType,
           label: ab.name,
         });
 
         this.applyDirectDamage(caster, target, dmg, isCrit, callbacks);
+        this.applyRider(caster, target, ab.rider);
+        if (ab.stealth) caster.addStatus({ kind: 'stealth', value: 1, remaining: ab.stealth });
+        return true;
+      }
+
+      case 'nova': {
+        const radius = ab.radius ?? 95;
+        const center = this.findCluster(caster, enemies, radius);
+        if (!center) return false;
+        const { x, y } = center;
+        caster.attackAnimTimer = BALANCE_CONFIG.combat.attackAnimDuration;
+        caster.facing = x >= caster.x ? 1 : -1;
+        this.castFx(caster, ab, x, y, radius);
+        const dmg = Math.round(caster.getEffectiveDamage() * ab.power);
+        for (const e of enemies.filter((o) => Math.hypot(o.x - x, o.y - y) <= radius)) {
+          this.applyDirectDamage(caster, e, dmg, false, callbacks);
+          this.applyRider(caster, e, ab.rider);
+          if (ab.empowered) {
+            e.addStatus({ kind: 'slow', value: extra.cleaveSlow, remaining: extra.cleaveSlowDuration });
+          }
+        }
+        return true;
+      }
+
+      case 'summon': {
+        // Guarda a invocação até haver com quem lutar
+        const near = enemies.some((e) => this.dist(caster, e) <= caster.attackRange + 170);
+        if (!near || !this.summon(caster, ab, ab.summonCount ?? 1)) return false;
+        caster.attackAnimTimer = BALANCE_CONFIG.combat.attackAnimDuration;
+        this.castFx(caster, ab, caster.x, caster.y, ab.radius ?? 60);
+        return true;
+      }
+
+      case 'raise_dead': {
+        const fallen = this.roster
+          .filter((u) => !u.alive && u.team === caster.team && !u.isWaveEnemy && !u.isGuardian)
+          .sort((a, b) => b.cost - a.cost)[0];
+        if (fallen) {
+          fallen.alive = true;
+          fallen.hp = Math.round(fallen.maxHp * ab.power);
+          fallen.statuses = [];
+          fallen.attackCooldown = 0.6;
+          this.castFx(caster, ab, fallen.x, fallen.y, ab.radius ?? 90);
+          if (ab.empowered) this.summon(caster, ab, 1);
+          return true;
+        }
+        const near = enemies.some((e) => this.dist(caster, e) <= caster.attackRange + 170);
+        if (!near || !this.summon(caster, ab, ab.summonCount ?? 1)) return false;
+        this.castFx(caster, ab, caster.x, caster.y, 60);
+        return true;
+      }
+
+      case 'blood_sacrifice': {
+        const radius = ab.radius ?? 90;
+        const hits = enemies.filter((e) => this.dist(caster, e) <= radius);
+        if (hits.length === 0) return false;
+        caster.hp = Math.max(1, Math.round(caster.hp - caster.maxHp * SACRIFICE_RATIO));
+        caster.addStatus({ kind: 'damage_buff', value: SACRIFICE_BUFF, remaining: ab.duration ?? 4 });
+        caster.attackAnimTimer = BALANCE_CONFIG.combat.attackAnimDuration;
+        this.castFx(caster, ab, caster.x, caster.y, radius);
+        const dmg = Math.round(caster.getEffectiveDamage() * ab.power);
+        for (const e of hits) {
+          this.applyDirectDamage(caster, e, dmg, false, callbacks);
+          if (ab.empowered) {
+            e.addStatus({ kind: 'slow', value: extra.cleaveSlow, remaining: extra.cleaveSlowDuration });
+          }
+        }
         return true;
       }
 
@@ -729,13 +930,15 @@ export class BattleSimulator {
     attacker.attackAnimTimer = BALANCE_CONFIG.combat.attackAnimDuration;
     this.events.emit('unitAttacked', { attackerId: attacker.id, targetId: target.id });
 
-    const isCrit = Math.random() < attacker.critChance;
+    const isCrit = this.rng() < attacker.critChance;
     const rawDamage = Math.round(
       attacker.getEffectiveDamage() * (isCrit ? attacker.critMultiplier : 1)
     );
 
     if (attacker.attackType === 'ranged' || attacker.attackType === 'magic') {
       this.spawnProjectile(attacker, target, rawDamage, isCrit, attacker.accentColor);
+    } else if (target.hovers && attacker.attackType === 'melee' && this.rng() < HOVER_DODGE) {
+      this.events.emit('floatingFeedback', { x: target.x, y: target.y - 34, text: 'Errou', kind: 'damage' });
     } else {
       this.applyDirectDamage(attacker, target, rawDamage, isCrit, callbacks);
     }
@@ -771,10 +974,13 @@ export class BattleSimulator {
     damage: number,
     isCrit: boolean,
     color: number,
-    empowered = false
+    empowered = false,
+    rider?: StatusRider
   ): void {
     const kind: ProjectileSnapshot['kind'] =
-      attacker.weaponTag === 'axe'
+      attacker.weaponTag === 'cannon' || attacker.isStructure
+        ? 'bomb'
+        : attacker.weaponTag === 'axe'
         ? 'axe'
         : attacker.attackType === 'magic'
           ? 'magic'
@@ -792,6 +998,7 @@ export class BattleSimulator {
       color,
       kind,
       empowered,
+      rider,
     });
   }
 
@@ -829,6 +1036,7 @@ export class BattleSimulator {
           }
         } else {
           this.applyDirectDamage(p.attacker, p.target, p.damage, p.isCrit, callbacks);
+          this.applyRider(p.attacker, p.target, p.rider);
         }
         this.projectiles.splice(i, 1);
       } else {
@@ -843,16 +1051,36 @@ export class BattleSimulator {
     target: CombatUnit,
     rawDamage: number,
     isCrit: boolean,
-    callbacks: SimulatorCallbacks
+    callbacks: SimulatorCallbacks,
+    /** dano contínuo, explosões e reações: não ativam roubo de vida nem passivas de acerto */
+    secondary = false
   ): void {
     if (!target.alive) return;
-    const { actualDamage, absorbedByShield, killed } = target.takeDamage(rawDamage);
+    if (!secondary && attacker.passive.isolatedDamage && this.isIsolated(target)) {
+      rawDamage *= 1 + attacker.passive.isolatedDamage;
+    }
+    const { actualDamage, absorbedByShield, killed, revived } = target.takeDamage(rawDamage);
+    const credited = attacker.owner ?? attacker;
     const totalInflicted = actualDamage + absorbedByShield;
-    attacker.damageDealt += totalInflicted;
+    credited.damageDealt += totalInflicted;
+    if (revived) {
+      this.events.emit('abilityFx', {
+        x: target.x,
+        y: target.y,
+        radius: 54,
+        color: 0x5eead4,
+        race: target.race,
+        vfx: 'souls',
+        effectType: 'raise_dead',
+        label: 'Sem Descanso',
+      });
+      this.events.emit('floatingFeedback', { x: target.x, y: target.y - 40, text: 'Voltou!', kind: 'heal' });
+    }
+    if (!secondary && target.alive) this.applyOnHitPassives(attacker, target, totalInflicted, callbacks);
 
     if (actualDamage > 0) {
       this.events.emit('floatingFeedback', {
-        x: target.x + (Math.random() * 14 - 7),
+        x: target.x + (this.rng() * 14 - 7),
         y: target.y - 20,
         text: isCrit ? `${actualDamage}!` : `${actualDamage}`,
         kind: isCrit ? 'crit' : 'damage',
@@ -867,7 +1095,7 @@ export class BattleSimulator {
     }
 
     // Roubo de vida (ex: Vampiros)
-    if (attacker.alive && attacker.lifesteal > 0 && actualDamage > 0) {
+    if (!secondary && attacker.alive && attacker.lifesteal > 0 && actualDamage > 0) {
       const drained = Math.max(1, Math.round(actualDamage * attacker.lifesteal * this.healFatigue()));
       const healed = attacker.heal(drained);
       if (healed > 0) {
@@ -881,15 +1109,61 @@ export class BattleSimulator {
       }
     }
 
-    if (killed) {
-      attacker.kills += 1;
+    if (!target.alive && killed) {
+      credited.kills += 1;
       this.emitDeath(target);
+      if (!target.owner) {
+        for (const u of this.field) if (u.alive && u.team === target.team) u.deathStacks += 1;
+      }
       if (target.isWaveEnemy) {
         callbacks.onEnemyKilled(target);
       }
       if (target.deathBlast) this.explode(target, target.deathBlast, callbacks);
-    } else if (target.phase2 && !target.enraged && target.getHpRatio() <= target.phase2.hpRatio) {
+    } else if (target.alive && target.phase2 && !target.enraged && target.getHpRatio() <= target.phase2.hpRatio) {
       this.enterSecondPhase(target, target.phase2, callbacks);
+    }
+  }
+
+  private isIsolated(target: CombatUnit): boolean {
+    return !this.field.some(
+      (u) => u.alive && u !== target && u.team === target.team && this.dist(u, target) <= ISOLATION_RADIUS
+    );
+  }
+
+  /** Queimadura dos Draconianos e reações dos Elementais. */
+  private applyOnHitPassives(
+    attacker: CombatUnit,
+    target: CombatUnit,
+    dealt: number,
+    callbacks: SimulatorCallbacks
+  ): void {
+    const { burnOnHit, elementalCombo } = attacker.passive;
+    if (burnOnHit) {
+      target.addStatus({ kind: 'burn', value: (dealt * burnOnHit) / 3, remaining: 3, source: attacker });
+    }
+    if (!elementalCombo || !attacker.element) return;
+
+    const mark = target.elementMark;
+    if (!mark || mark.element === attacker.element || target.reactionCooldown > 0) {
+      target.elementMark = { element: attacker.element, remaining: 4 };
+      return;
+    }
+    target.elementMark = null;
+    target.reactionCooldown = 1.5;
+    this.events.emit('abilityFx', {
+      x: target.x,
+      y: target.y,
+      radius: 70,
+      color: attacker.accentColor,
+      race: attacker.race,
+      effectType: 'nova',
+      label: 'Reação',
+    });
+    this.events.emit('floatingFeedback', { x: target.x, y: target.y - 38, text: 'Reação!', kind: 'debuff' });
+    for (const u of this.field) {
+      if (!u.alive || u.team !== target.team || this.dist(u, target) > 70) continue;
+      u.addStatus({ kind: 'slow', value: 0.3, remaining: 2 });
+      this.applyDirectDamage(attacker, u, dealt * elementalCombo, false, callbacks, true);
     }
   }
 
@@ -908,7 +1182,7 @@ export class BattleSimulator {
     });
     for (const u of this.field) {
       if (u.alive && u.team !== source.team && this.dist(source, u) <= blast.radius) {
-        this.applyDirectDamage(source, u, blast.damage, false, callbacks);
+        this.applyDirectDamage(source, u, blast.damage, false, callbacks, true);
       }
     }
   }
@@ -987,6 +1261,7 @@ export class BattleSimulator {
   }
 
   private moveTowards(unit: CombatUnit, tx: number, ty: number, dt: number): void {
+    if (unit.isStructure) return;
     const dx = tx - unit.x;
     const dy = ty - unit.y;
     const d = Math.hypot(dx, dy);
@@ -1017,11 +1292,11 @@ export class BattleSimulator {
           const push = ((minDist - d) / minDist) * 42 * dt;
           const nx = dx / d;
           const ny = dy / d;
-          if (!a.isBoss) {
+          if (!a.isBoss && !a.isStructure) {
             a.x -= nx * push;
             a.y -= ny * push;
           }
-          if (!b.isBoss) {
+          if (!b.isBoss && !b.isStructure) {
             b.x += nx * push;
             b.y += ny * push;
           }

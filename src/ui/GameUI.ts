@@ -3,14 +3,16 @@ import { BALANCE_CONFIG } from '../data/balance';
 import { DIFFICULTIES, DIFFICULTY_LIST, DifficultyId } from '../data/difficulty';
 import { ENEMIES } from '../data/enemies';
 import { RACE_LIST, RACES } from '../data/races';
-import { ArmySnapshot, BattleSummary, RaceId, UnitDef } from '../data/types';
+import { ArmySnapshot, BattleSummary, RaceId, SpecialAbilityDef, UnitDef, UnitLevel } from '../data/types';
 import { CLASS_LABELS, getUnitsByRace, UNIT_MAP } from '../data/units';
-import { getLeveledDef, getUpgradeCost } from '../data/upgrades';
+import { GUARDIAN_LIST } from '../data/guardians';
+import { describeRider, getLeveledDef, getUpgradeCost, MAX_LEVEL } from '../data/upgrades';
 import { CombatUnit } from '../game/core/CombatUnit';
 import { SoundEngine } from '../game/audio/SoundEngine';
 import { RivalStatus, StateChangedPayload } from '../game/core/EventBus';
 import { GameController } from '../game/core/GameController';
 import type { BattleScene, CameraView } from '../game/phaser/BattleScene';
+import { escapeHtml } from './html';
 
 const ATTACK_TYPE_LABELS: Record<string, string> = {
   melee: 'Corpo a Corpo',
@@ -19,6 +21,17 @@ const ATTACK_TYPE_LABELS: Record<string, string> = {
   heal: 'Cura / Apoio',
 };
 
+/** Linha com o efeito persistente da magia, se houver. */
+function riderLine(ability: SpecialAbilityDef): string {
+  return ability.rider ? `<p class="rider-line">${describeRider(ability.rider)}</p>` : '';
+}
+
+function describeArmy(army: ArmySnapshot): string {
+  const top = army.units.filter((u) => u.level === MAX_LEVEL).length;
+  const guardian = GUARDIAN_LIST.find((g) => g.id === army.guardian);
+  return `<span>🛡️ ${army.units.length} tropas (${top} nível 3)</span>${guardian ? `<span>${guardian.icon} ${guardian.name}</span>` : ''}`;
+}
+
 export class GameUI {
   private selectedRaceCandidate: RaceId | null = null;
   private difficultyId: DifficultyId = 'normal';
@@ -26,6 +39,9 @@ export class GameUI {
   private hoveredShopUnitId: string | null = null;
   private bannerTimeout?: number;
   private pvpCountdownInterval?: number;
+  private leaveArmed = false;
+  /** saída de uma partida online: volta para a sala em vez da escolha de raça */
+  onLeaveOnline: () => void = () => {};
 
   // Referências DOM
   private topBar = document.getElementById('top-bar')!;
@@ -35,6 +51,7 @@ export class GameUI {
   private screenResult = document.getElementById('screen-result')!;
 
   private raceCardsGrid = document.getElementById('race-cards-grid')!;
+  private raceDetail = document.getElementById('race-detail')!;
   private btnConfirmRace = document.getElementById('btn-confirm-race') as HTMLButtonElement;
 
   private hudRaceBadge = document.getElementById('hud-race-badge')!;
@@ -69,6 +86,9 @@ export class GameUI {
   private shopSection = document.getElementById('shop-section')!;
   private shopPassivePill = document.getElementById('shop-passive-pill')!;
   private unitShopList = document.getElementById('unit-shop-list')!;
+
+  private guardianSection = document.getElementById('guardian-section')!;
+  private guardianList = document.getElementById('guardian-list')!;
 
   private inspectorTitle = document.getElementById('inspector-title')!;
   private inspectorClassBadge = document.getElementById('inspector-class-badge')!;
@@ -128,6 +148,10 @@ export class GameUI {
     });
 
     this.btnRestartTop.addEventListener('click', () => {
+      if (this.controller.isOnline()) {
+        this.confirmLeave();
+        return;
+      }
       this.clearPvpTimer();
       this.controller.restartToRaceSelect();
     });
@@ -153,10 +177,19 @@ export class GameUI {
     this.btnPlayAgain.addEventListener('click', () => {
       this.clearPvpTimer();
       this.screenResult.classList.add('hidden');
+      const online = this.controller.isOnline();
       this.controller.restartToRaceSelect();
+      if (online) this.onLeaveOnline();
     });
 
+    // O relógio da preparação online anda mesmo sem mudanças no jogo
+    window.setInterval(() => {
+      const state = this.controller.getStateSnapshot();
+      if (state.online) this.renderWaveButton(state);
+    }, 250);
+
     window.addEventListener('keydown', (e) => {
+      if (e.target instanceof HTMLInputElement) return;
       if (e.key === 'Escape') {
         this.controller.cancelPlacementOrMove();
       } else if (e.key.toLowerCase() === 'u' && !e.repeat && !e.ctrlKey && !e.metaKey) {
@@ -165,6 +198,27 @@ export class GameUI {
         this.toggleMute();
       }
     });
+  }
+
+  /** Sair de uma partida online conta como derrota: pede um segundo clique. */
+  private confirmLeave(): void {
+    if (!this.leaveArmed) {
+      this.leaveArmed = true;
+      this.btnRestartTop.textContent = 'Desistir?';
+      this.btnRestartTop.classList.add('btn-danger');
+      window.setTimeout(() => this.disarmLeave(), 3000);
+      return;
+    }
+    this.disarmLeave();
+    this.clearPvpTimer();
+    this.controller.restartToRaceSelect();
+    this.onLeaveOnline();
+  }
+
+  private disarmLeave(): void {
+    this.leaveArmed = false;
+    this.btnRestartTop.textContent = '↺';
+    this.btnRestartTop.classList.remove('btn-danger');
   }
 
   private toggleMute(): void {
@@ -206,9 +260,12 @@ export class GameUI {
     this.rivalName.textContent = `${race.icon} ${rival.name}`;
     this.rivalBar.style.width = `${pct}%`;
     this.rivalBar.classList.toggle('low', pct <= 30);
-    this.rivalInfo.textContent = rival.fighting
-      ? `🏰 ${rival.baseHp} • 🛡️ ${rival.unitCount}/${rival.maxUnits} • ${rival.enemiesRemaining} inimigos`
-      : `🏰 ${rival.baseHp} • 🛡️ ${rival.unitCount}/${rival.maxUnits} • preparando`;
+    const guardian = GUARDIAN_LIST.find((g) => g.id === rival.guardian);
+    this.rivalInfo.textContent = [
+      `🏰 ${rival.baseHp}`,
+      `🛡️ ${rival.unitCount}/${rival.maxUnits}${guardian ? ` ${guardian.icon}` : ''}`,
+      rival.fighting ? `${rival.enemiesRemaining} inimigos` : 'preparando',
+    ].join(' • ');
   }
 
   private renderCameraButtons(view: CameraView): void {
@@ -238,42 +295,71 @@ export class GameUI {
     this.raceCardsGrid.innerHTML = '';
 
     for (const race of RACE_LIST) {
-      const units = getUnitsByRace(race.id);
       const card = document.createElement('button');
       card.type = 'button';
       card.className = 'race-card';
       card.dataset.race = race.id;
+      card.style.setProperty('--race', race.cssColor);
+      card.style.setProperty('--race-accent', race.cssAccent);
+      const champion = getUnitsByRace(race.id).find((u) => u.unitClass === 'dps')!;
       card.innerHTML = `
-        <div class="race-card-head">
-          <div class="race-card-icon" style="background: ${race.cssColor}30; border: 1px solid ${race.cssAccent}80;">
-            ${race.icon}
-          </div>
-          <div>
-            <h3>${race.name}</h3>
-            <span class="race-epithet">${race.epithet}</span>
-          </div>
-        </div>
-        <p class="race-desc">${race.description}</p>
-        <div class="race-passive-box" style="border-left-color: ${race.cssAccent};">
-          <strong>Passiva: ${race.passive.name}</strong>
-          <span>${race.passive.description}</span>
-        </div>
-        <div class="race-unit-preview">
-          ${units.map((u) => `<span class="mini-unit-tag"><img src="${getPortraitUrl(u.id)}" alt="" />${u.name} (${u.cost}g)</span>`).join('')}
-        </div>
+        <img src="${getPortraitUrl(champion.id, 2)}" alt="" />
+        <span class="race-card-text">
+          <strong>${race.icon} ${race.shortName}</strong>
+          <small>${race.epithet}</small>
+        </span>
       `;
-
-      card.addEventListener('click', () => {
-        this.selectedRaceCandidate = race.id;
-        this.raceCardsGrid.querySelectorAll('.race-card').forEach((el) => {
-          el.classList.toggle('selected', (el as HTMLElement).dataset.race === race.id);
-        });
-        this.btnConfirmRace.disabled = false;
-        this.btnConfirmRace.textContent = `Jogar com ${race.name}`;
-      });
-
+      card.addEventListener('click', () => this.selectRaceCard(race.id));
+      card.addEventListener('mouseenter', () => this.renderRaceDetail(race.id));
+      card.addEventListener('focus', () => this.renderRaceDetail(race.id));
       this.raceCardsGrid.appendChild(card);
     }
+    // Ao sair da grade, os detalhes voltam para a raça escolhida
+    this.raceCardsGrid.addEventListener('mouseleave', () => {
+      if (this.selectedRaceCandidate) this.renderRaceDetail(this.selectedRaceCandidate);
+    });
+    this.selectRaceCard(RACE_LIST[0].id);
+  }
+
+  private selectRaceCard(raceId: RaceId): void {
+    this.selectedRaceCandidate = raceId;
+    this.raceCardsGrid.querySelectorAll<HTMLElement>('.race-card').forEach((el) => {
+      const selected = el.dataset.race === raceId;
+      el.classList.toggle('selected', selected);
+      el.setAttribute('aria-pressed', String(selected));
+    });
+    this.btnConfirmRace.disabled = false;
+    this.btnConfirmRace.textContent = `Jogar com ${RACES[raceId].shortName}`;
+    this.renderRaceDetail(raceId);
+  }
+
+  private renderRaceDetail(raceId: RaceId): void {
+    const race = RACES[raceId];
+    this.raceDetail.style.setProperty('--race', race.cssColor);
+    this.raceDetail.style.setProperty('--race-accent', race.cssAccent);
+    this.raceDetail.innerHTML = `
+      <h2>${race.icon} ${race.name}</h2>
+      <p class="race-desc">${race.description}</p>
+      <div class="race-passive-box">
+        <strong>Passiva: ${race.passive.name}</strong>
+        <span>${race.passive.description}</span>
+      </div>
+      <ul class="race-units">
+        ${getUnitsByRace(raceId)
+          .map(
+            (u) => `
+          <li title="${u.ability.description}">
+            <img src="${getPortraitUrl(u.id)}" alt="" />
+            <span>
+              <strong>${u.name}</strong>
+              <small>${CLASS_LABELS[u.unitClass].icon} ${CLASS_LABELS[u.unitClass].name} · ${u.cost}g</small>
+              <em>✨ ${u.ability.name}</em>
+            </span>
+          </li>`
+          )
+          .join('')}
+      </ul>
+    `;
   }
 
   private renderState(state: StateChangedPayload): void {
@@ -324,29 +410,12 @@ export class GameUI {
 
     // Velocidade
     this.btnSpeed.textContent = `${state.gameSpeed}x`;
+    this.btnSpeed.disabled = state.online !== null;
+    this.btnSpeed.title = state.online ? 'O ritmo é o da sala' : 'Alternar velocidade de combate';
+    this.btnRestartTop.title = state.online ? 'Desistir da partida' : 'Reiniciar partida';
     this.btnSpeed.classList.toggle('active-speed', state.gameSpeed === 2);
 
-    // Botão de Wave
-    if (state.phase === 'prep') {
-      this.btnStartWave.disabled = false;
-      this.btnStartWave.textContent =
-        state.currentWave === state.totalWaves
-          ? 'Iniciar Wave 10 (BOSS)'
-          : `Iniciar Wave ${state.currentWave}`;
-      this.btnStartWave.classList.toggle('pulse', state.unitCount > 0);
-    } else if (state.phase === 'wave_combat') {
-      this.btnStartWave.disabled = true;
-      this.btnStartWave.textContent = `Wave ${state.currentWave} em andamento...`;
-      this.btnStartWave.classList.remove('pulse');
-    } else if (isPvp) {
-      this.btnStartWave.disabled = true;
-      this.btnStartWave.textContent = 'Confronto PvP Automático';
-      this.btnStartWave.classList.remove('pulse');
-    } else {
-      this.btnStartWave.disabled = true;
-      this.btnStartWave.textContent = 'Partida Encerrada';
-      this.btnStartWave.classList.remove('pulse');
-    }
+    this.renderWaveButton(state);
 
     // Dica inferior contextual
     if (state.movingUnitId) {
@@ -368,7 +437,39 @@ export class GameUI {
 
     this.renderWaveOrPvpPreview(state);
     this.renderShop(state);
+    this.renderGuardians(state);
     this.renderInspector(state);
+  }
+
+  private renderWaveButton(state: StateChangedPayload): void {
+    const btn = this.btnStartWave;
+    const { online } = state;
+    let text: string;
+    let enabled = false;
+    if (state.phase === 'prep' && online) {
+      const left = online.deadline === null ? null : Math.max(0, Math.ceil((online.deadline - this.controller.clock()) / 1000));
+      const clock = left === null ? '' : ` (${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')})`;
+      const what = online.step > state.totalWaves ? 'Arena' : `Wave ${online.step}`;
+      if (!online.connected) text = 'Reconectando...';
+      else if (!online.opponentOnline) text = 'Rival sem conexão, aguardando...';
+      else if (left === null) text = online.ready ? 'Pronto! Rival ainda em combate' : `Pronto para a ${what}`;
+      else if (online.ready) text = `Aguardando rival${clock}`;
+      else text = `${online.opponentReady ? 'Rival pronto! ' : ''}Pronto para a ${what}${clock}`;
+      enabled = !online.ready && online.connected;
+    } else if (state.phase === 'prep') {
+      const wave = this.controller.getNextWavePreview();
+      text = !wave ? 'Entrar na Arena' : `Iniciar Wave ${wave.waveNumber}${wave.isBossWave ? ' (CHEFE)' : ''}`;
+      enabled = true;
+    } else if (state.phase === 'wave_combat') {
+      text = `Wave ${state.currentWave} em andamento...`;
+    } else if (state.phase === 'pvp_intro' || state.phase === 'pvp_combat') {
+      text = 'Confronto PvP Automático';
+    } else {
+      text = 'Partida Encerrada';
+    }
+    if (btn.textContent !== text) btn.textContent = text;
+    btn.disabled = !enabled;
+    btn.classList.toggle('pulse', enabled && state.unitCount > 0);
   }
 
   private renderWaveOrPvpPreview(state: StateChangedPayload): void {
@@ -391,9 +492,9 @@ export class GameUI {
     const wave = this.controller.getNextWavePreview();
     if (!wave) {
       this.previewTitle.textContent = 'Todas as Waves Concluídas';
-      this.previewBadge.textContent = '10 / 10';
+      this.previewBadge.textContent = `${state.totalWaves} / ${state.totalWaves}`;
       this.previewBadge.className = 'badge';
-      this.previewDesc.textContent = 'Exército pronto para a Arena PvP!';
+      this.previewDesc.textContent = 'Última preparação: gaste o que sobrou antes de enfrentar o exército rival na Arena.';
       this.previewEnemies.innerHTML = '';
       return;
     }
@@ -424,6 +525,7 @@ export class GameUI {
   private renderShop(state: StateChangedPayload): void {
     const canShop = state.phase === 'prep' || state.phase === 'wave_combat';
     this.shopSection.classList.toggle('hidden', !canShop);
+    if (!canShop) this.hoveredShopUnitId = null;
     if (!canShop || !state.raceId) return;
 
     const units = getUnitsByRace(state.raceId);
@@ -474,6 +576,29 @@ export class GameUI {
       });
 
       this.unitShopList.appendChild(card);
+    }
+  }
+
+  private renderGuardians(state: StateChangedPayload): void {
+    this.guardianSection.classList.toggle('hidden', state.phase !== 'prep');
+    if (state.phase !== 'prep') return;
+    this.guardianList.innerHTML = '';
+    for (const g of GUARDIAN_LIST) {
+      const active = state.guardian === g.id;
+      const check = this.controller.canSummonGuardian(g.id);
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = `guardian-card ${active ? 'selected' : ''} ${!check.ok && !active ? 'disabled' : ''}`;
+      card.dataset.guardian = g.id;
+      card.setAttribute('aria-pressed', String(active));
+      card.title = `${g.description}\n${g.ability.name}: ${g.ability.description}${active ? '\nClique para cancelar e recuperar o ouro.' : ''}`;
+      card.innerHTML = `
+        <img src="${getPortraitUrl(g.id)}" alt="" draggable="false" />
+        <strong>${g.name}</strong>
+        <span class="shop-cost">${active ? '✓ invocado' : `${g.cost}g`}</span>
+      `;
+      card.addEventListener('click', () => this.controller.toggleGuardian(g.id));
+      this.guardianList.appendChild(card);
     }
   }
 
@@ -530,7 +655,7 @@ export class GameUI {
         <div class="stat-box"><span>Dano</span><strong>${effDmg}</strong></div>
         <div class="stat-box"><span>Vel. Atq</span><strong>${effAspd}/s</strong></div>
         <div class="stat-box"><span>Alcance</span><strong>${effRange}px</strong></div>
-        <div class="stat-box"><span>Movimento</span><strong>${def.moveSpeed}</strong></div>
+        <div class="stat-box"><span>Movimento</span><strong>${Math.round(def.moveSpeed * (p.moveSpeedMultiplier ?? 1))}</strong></div>
         <div class="stat-box"><span>Tipo</span><strong>${ATTACK_TYPE_LABELS[def.attackType]}</strong></div>
       </div>
       <div class="ability-box">
@@ -539,6 +664,7 @@ export class GameUI {
           <span>CD ${def.ability.cooldown}s</span>
         </div>
         <p>${def.ability.description}</p>
+        ${riderLine(def.ability)}
       </div>
       <p class="muted-hint">Função: ${cls.role}. Custo: <strong style="color:#fde047">${def.cost} ouro</strong>.</p>
     `;
@@ -572,6 +698,7 @@ export class GameUI {
             <span>CD ${unit.ability.cooldown}s</span>
           </div>
           <p>${unit.ability.description}</p>
+          ${riderLine(unit.ability)}
         </div>
       `
           : ''
@@ -591,28 +718,29 @@ export class GameUI {
     }
   }
 
-  /** Botão de evolução e comparação nível 1 -> 2 (vazio se a tropa não puder evoluir). */
+  /** Botão de evolução e comparação com o próximo nível (vazio se a tropa não puder evoluir). */
   private renderUpgradeOption(unit: CombatUnit, canEdit: boolean): string {
     if (unit.team !== 'player') return '';
-    if (unit.level === 2) return '<div class="level-tag">★★ Nível máximo</div>';
+    if (unit.level === MAX_LEVEL) return '<div class="level-tag">★★★ Nível máximo</div>';
     if (!canEdit) return '';
+    const nextLevel = (unit.level + 1) as UnitLevel;
 
     const def = UNIT_MAP[unit.defId];
-    const cost = getUpgradeCost(def);
+    const cost = getUpgradeCost(def, unit.level);
     const check = this.controller.canUpgradeUnit(unit);
     this.btnUpgradeUnit.classList.remove('hidden');
     this.btnUpgradeUnit.disabled = !check.ok;
     this.btnUpgradeUnit.title = check.reason ?? 'Atalho: tecla U';
-    this.btnUpgradeUnit.textContent = `⬆ Evoluir para Nível 2 (${cost}g)`;
+    this.btnUpgradeUnit.textContent = `⬆ Evoluir para Nível ${nextLevel} (${cost}g)`;
 
-    const next = CombatUnit.fromPlayerUnit(def, 'player', 0, 0, unit.anchorCell, 2);
-    const ability = getLeveledDef(def, 2).ability;
+    const next = CombatUnit.fromPlayerUnit(def, 'player', 0, 0, unit.anchorCell, nextLevel);
+    const ability = getLeveledDef(def, nextLevel).ability;
     return `
       <div class="upgrade-preview">
         <div class="upgrade-skins">
-          <img src="${getPortraitUrl(unit.defId)}" alt="Nível 1" />
+          <img src="${getPortraitUrl(unit.defId, unit.level)}" alt="Nível ${unit.level}" />
           <span>➜</span>
-          <img src="${getPortraitUrl(unit.defId, 2)}" alt="Nível 2" />
+          <img src="${getPortraitUrl(unit.defId, nextLevel)}" alt="Nível ${nextLevel}" />
           <ul>
             <li>Vida ${unit.maxHp} ➜ <strong>${next.maxHp}</strong></li>
             <li>Dano ${unit.baseAttackDamage} ➜ <strong>${next.baseAttackDamage}</strong></li>
@@ -620,6 +748,7 @@ export class GameUI {
           </ul>
         </div>
         <p><strong>${ability.name}:</strong> ${ability.description}</p>
+        ${riderLine(ability)}
       </div>
     `;
   }
@@ -645,23 +774,25 @@ export class GameUI {
         <h3>${playerArmy.ownerName}</h3>
         <div class="race-sub">${pRace.name}</div>
         <div class="army-metrics">
-          <span>🛡️ ${playerArmy.units.length} tropas (${playerArmy.units.filter((u) => u.level === 2).length} nível 2)</span>
+          ${describeArmy(playerArmy)}
           <span>🪙 ${playerArmy.totalGoldValue}g valor</span>
         </div>
       </div>
       <div class="vs-emblem">VS</div>
       <div class="army-card rival-side">
         <div class="icon">${rRace.icon}</div>
-        <h3>${rivalArmy.ownerName}</h3>
+        <h3>${escapeHtml(rivalArmy.ownerName)}</h3>
         <div class="race-sub">${rRace.name}</div>
         <div class="army-metrics">
-          <span>🛡️ ${rivalArmy.units.length} tropas (${rivalArmy.units.filter((u) => u.level === 2).length} nível 2)</span>
+          ${describeArmy(rivalArmy)}
           <span>🪙 ${rivalArmy.totalGoldValue}g valor</span>
         </div>
       </div>
     `;
 
     this.screenPvpIntro.classList.remove('hidden');
+    // Online a contagem é igual para os dois
+    this.btnBeginPvp.classList.toggle('hidden', this.controller.isOnline());
     this.clearPvpTimer();
 
     let secondsLeft: number = BALANCE_CONFIG.combat.pvpAutoStartSeconds;
@@ -685,13 +816,17 @@ export class GameUI {
     this.resultEyebrow.textContent =
       summary.reason === 'base_destroyed'
         ? 'CIDADELA DESTRUÍDA'
+        : summary.reason === 'opponent_left'
+        ? 'O RIVAL DEIXOU A PARTIDA'
         : summary.reason === 'rival_destroyed'
           ? 'CIDADELA RIVAL DESTRUÍDA'
           : isVictory
           ? 'RESULTADO DO CONFRONTO PVP — CAMPEÃO'
           : 'RESULTADO DO CONFRONTO PVP — DERROTA';
 
-    this.resultTitle.textContent = summary.reason === 'rival_destroyed'
+    this.resultTitle.textContent = summary.reason === 'opponent_left'
+      ? 'Vitória por Desistência'
+      : summary.reason === 'rival_destroyed'
       ? 'O Rival Não Resistiu!'
       : isVictory
       ? 'Vitória Gloriosa na Arena!'
@@ -704,6 +839,8 @@ export class GameUI {
 
     if (summary.reason === 'base_destroyed') {
       this.resultSubtitle.textContent = `Os invasores romperam as defesas de ${playerRaceName} durante a Wave ${summary.wavesCompleted + 1}. Ajuste sua composição de Tanks, Healers e DPS e tente novamente!`;
+    } else if (summary.reason === 'opponent_left') {
+      this.resultSubtitle.textContent = `${summary.rivalName} saiu ou perdeu a conexão por tempo demais.`;
     } else if (summary.reason === 'rival_destroyed') {
       this.resultSubtitle.textContent = `Os invasores derrubaram a cidadela de ${summary.rivalName} (${rivalRaceName}), enquanto a sua continua de pé. Vitória de ${playerRaceName}!`;
     } else if (isVictory) {
@@ -715,7 +852,7 @@ export class GameUI {
     this.resultStats.innerHTML = `
       <div class="result-stat-card">
         <span>Waves (${summary.difficultyName})</span>
-        <strong>${summary.wavesCompleted} / 10</strong>
+        <strong>${summary.wavesCompleted} / ${summary.totalWaves}</strong>
       </div>
       <div class="result-stat-card">
         <span>Inimigos Abatidos</span>
@@ -752,6 +889,7 @@ export class GameUI {
       this.resultMvp.classList.add('hidden');
     }
 
+    this.btnPlayAgain.textContent = summary.online ? 'Voltar para a sala' : 'Nova Partida';
     this.screenResult.classList.remove('hidden');
   }
 

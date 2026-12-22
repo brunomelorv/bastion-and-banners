@@ -1,131 +1,42 @@
-import { BALANCE_CONFIG } from '../../data/balance';
-import { DIFFICULTIES, DifficultyDef, getEnemyModifiers } from '../../data/difficulty';
-import { ENEMIES } from '../../data/enemies';
+import { DIFFICULTIES, DifficultyDef } from '../../data/difficulty';
 import { RIVAL_BUILD_ORDER, RIVAL_TITLES } from '../../data/pvpRivals';
 import { RACE_LIST } from '../../data/races';
-import { ArmySnapshot, GridCell, RaceId } from '../../data/types';
+import { GUARDIAN_LIST } from '../../data/guardians';
+import { GridCell, RaceId, UnitLevel } from '../../data/types';
 import { getUnitsByRace, UNIT_MAP } from '../../data/units';
-import { getUpgradeCost } from '../../data/upgrades';
-import { BattleSimulator } from './BattleSimulator';
+import { getUpgradeCost, MAX_LEVEL } from '../../data/upgrades';
 import { CombatUnit } from './CombatUnit';
-import { EconomyManager } from './EconomyManager';
-import { EventBus, ProjectileSnapshot, RivalStatus } from './EventBus';
-import { MapLayout } from './MapLayout';
-import { WaveManager } from './WaveManager';
+import { EventBus } from './EventBus';
+import { Kingdom } from './Kingdom';
+import { toWireArmy, WireArmy } from './OnlineMatch';
 
-const FRONT_SLOTS = [[7, 5], [9, 5], [5, 5], [8, 4], [6, 4], [10, 5], [4, 5], [11, 5]];
-const BACK_SLOTS = [[8, 7], [6, 7], [10, 7], [5, 7], [9, 7], [7, 6], [11, 7], [9, 6]];
+const FRONT_SLOTS = [[7, 5], [9, 5], [5, 5], [8, 4], [6, 4], [10, 5], [4, 5], [11, 5], [7, 3], [9, 3]];
+const BACK_SLOTS = [[8, 7], [6, 7], [10, 7], [5, 7], [9, 7], [7, 6], [11, 7], [9, 6], [4, 7], [5, 6]];
 
 /** Segundos entre uma compra e outra, para dar tempo de acompanhar o rival montando a defesa. */
 const THINK_INTERVAL = 0.7;
 
 /**
- * Reino do oponente: enfrenta as mesmas waves em paralelo, com ouro, cidadela
- * e exército próprios. É esse exército que o jogador encontra na Arena.
- *
- * As coordenadas internas são iguais às do campo do jogador; os eventos visuais
- * são republicados no barramento principal deslocados por `offsetX`.
+ * Rival controlado pelo computador: enfrenta as mesmas waves em paralelo, com
+ * ouro próprio. É o exército dele que o jogador encontra na Arena.
  */
-export class RivalKingdom {
-  readonly map = new MapLayout();
+export class RivalKingdom extends Kingdom {
   readonly raceId: RaceId;
   readonly name: string;
-  readonly baseMaxHp = BALANCE_CONFIG.base.maxHp;
-
-  private readonly localBus = new EventBus();
-  private readonly simulator = new BattleSimulator(this.map, this.localBus);
-  private readonly economy = new EconomyManager();
-  private readonly waves = new WaveManager();
   private readonly mirrored = Math.random() < 0.5;
-
-  private units: CombatUnit[] = [];
-  private enemies: CombatUnit[] = [];
-  private baseHp: number = BALANCE_CONFIG.base.maxHp;
   private buildIndex = 0;
   private thinkTimer = THINK_INTERVAL;
-  private fighting = false;
-  private muted = false;
 
-  constructor(
-    playerRace: RaceId,
-    private readonly difficulty: DifficultyDef = DIFFICULTIES.normal,
-    private readonly events: EventBus,
-    readonly offsetX: number
-  ) {
+  constructor(playerRace: RaceId, difficulty: DifficultyDef = DIFFICULTIES.normal, events: EventBus, offsetX: number) {
+    super(difficulty, events, offsetX);
     const others = RACE_LIST.filter((r) => r.id !== playerRace);
     this.raceId = others[Math.floor(Math.random() * others.length)].id;
     const titles = RIVAL_TITLES[this.raceId];
     this.name = titles[Math.floor(Math.random() * titles.length)];
-    this.forwardVisualEvents();
   }
 
-  private forwardVisualEvents(): void {
-    const ox = this.offsetX;
-    const pass = (emit: () => void) => {
-      if (!this.muted) emit();
-    };
-    this.localBus.on('floatingFeedback', (e) => pass(() => this.events.emit('floatingFeedback', { ...e, x: e.x + ox })));
-    this.localBus.on('abilityFx', (e) =>
-      pass(() =>
-        this.events.emit('abilityFx', {
-          ...e,
-          x: e.x + ox,
-          targetX: e.targetX === undefined ? undefined : e.targetX + ox,
-        })
-      )
-    );
-    this.localBus.on('projectileImpact', (e) => pass(() => this.events.emit('projectileImpact', { ...e, x: e.x + ox })));
-    this.localBus.on('unitDied', (e) => pass(() => this.events.emit('unitDied', { ...e, x: e.x + ox })));
-    this.localBus.on('bossPhase', (e) => pass(() => this.events.emit('bossPhase', { ...e, x: e.x + ox })));
-    this.localBus.on('unitAttacked', (e) => pass(() => this.events.emit('unitAttacked', e)));
-  }
-
-  getUnits(): CombatUnit[] {
-    return [...this.units, ...this.enemies];
-  }
-
-  getProjectiles(): ProjectileSnapshot[] {
-    return this.simulator
-      .getProjectiles()
-      .map((p) => ({ ...p, x: p.x + this.offsetX, targetX: p.targetX + this.offsetX }));
-  }
-
-  getBaseHp(): number {
-    return this.baseHp;
-  }
-
-  isDefeated(): boolean {
-    return this.baseHp <= 0;
-  }
-
-  getStatus(): RivalStatus {
-    return {
-      name: this.name,
-      raceId: this.raceId,
-      baseHp: this.baseHp,
-      baseMaxHp: this.baseMaxHp,
-      unitCount: this.units.length,
-      maxUnits: this.economy.getMaxUnits(),
-      enemiesRemaining: this.enemies.length + this.waves.getPendingSpawnCount(),
-      fighting: this.fighting,
-    };
-  }
-
-  /** Exército posicionado no lado direito da Arena (espelho do lado do jogador). */
-  getArenaArmy(): ArmySnapshot {
-    const cells = this.map.mapPlayerUnitsToPvpArena(this.units.map((u) => u.anchorCell));
-    return {
-      ownerId: 'local_ai_rival',
-      ownerName: this.name,
-      raceId: this.raceId,
-      totalGoldValue: this.units.reduce((sum, u) => sum + u.cost, 0),
-      units: this.units.map((u, i) => ({
-        unitDefId: u.defId,
-        level: u.level,
-        col: this.map.cols - 1 - cells[i].col,
-        row: cells[i].row,
-      })),
-    };
+  getArmy(): WireArmy {
+    return toWireArmy(this.units, this.guardian);
   }
 
   /** Começa a próxima wave; se a anterior ainda não acabou, resolve o resto dela antes. */
@@ -133,15 +44,12 @@ export class RivalKingdom {
     this.resolveCurrentWave();
     if (this.isDefeated()) return;
     this.finishPreparation();
-    if (!this.waves.startCurrentWave()) return;
-    this.simulator.resetRound();
-    for (const u of this.units) u.restoreForNewRound();
-    this.fighting = true;
-    this.notify();
+    this.beginWave();
   }
 
   /** Gasta de uma vez todo o ouro que ainda daria para usar. */
   finishPreparation(): void {
+    this.considerGuardian();
     while (this.spendNext());
   }
 
@@ -165,53 +73,23 @@ export class RivalKingdom {
   }
 
   private updateWave(dt: number): void {
-    const wave = this.waves.getCurrentWaveNumber();
-    for (const id of this.waves.update(dt)) {
-      const spawn = this.map.nextSpawnPos(ENEMIES[id].isBoss);
-      this.spawnEnemy(id, spawn.x, spawn.y, wave);
-    }
-
-    this.simulator.update(dt, [...this.units, ...this.enemies], {
-      onEnemyKilled: (enemy) => {
-        this.economy.addGold(Math.round(enemy.goldReward * this.difficulty.rivalIncome));
-        this.notify();
-      },
-      onBaseHit: (dmg) => {
-        this.baseHp = Math.max(0, this.baseHp - dmg);
-        if (!this.muted) {
-          this.events.emit('baseDamaged', {
-            amount: dmg,
-            currentHp: this.baseHp,
-            maxHp: this.baseMaxHp,
-            side: 'rival',
-          });
-        }
-        this.notify();
-      },
-      onSummon: (enemyId, x, y) => this.spawnEnemy(enemyId, x, y, wave),
-    });
-    this.enemies = this.enemies.filter((e) => e.alive);
-
+    this.stepWave(dt);
     if (this.isDefeated()) {
       this.fighting = false;
       this.notify();
       return;
     }
-    if (this.waves.getPendingSpawnCount() === 0 && this.enemies.length === 0) {
-      const done = this.waves.completeCurrentWave();
+    if (this.isWaveOver()) {
+      const done = this.endWave();
       if (done) this.economy.addGold(Math.round(done.completionReward * this.difficulty.rivalIncome));
-      this.simulator.resetRound();
-      for (const u of this.units) u.restoreForNewRound();
-      this.fighting = false;
-      this.notify();
     }
   }
 
-  private spawnEnemy(id: string, x: number, y: number, wave: number): void {
-    this.enemies.push(CombatUnit.fromWaveEnemy(ENEMIES[id], x, y, getEnemyModifiers(this.difficulty, wave)));
+  protected onEnemyKilled(enemy: CombatUnit): void {
+    this.economy.addGold(Math.round(enemy.goldReward * this.difficulty.rivalIncome));
   }
 
-  /** Faz uma única compra ou evolução. Retorna false quando não há o que comprar. */
+  /** Faz uma única compra, ou evolução. Retorna false quando não há o que comprar. */
   private spendNext(): boolean {
     const order = RIVAL_BUILD_ORDER[this.raceId];
     if (this.units.length < this.economy.getMaxUnits()) {
@@ -228,13 +106,15 @@ export class RivalKingdom {
       return true;
     }
 
-    const idx = this.units.findIndex((u) => u.level === 1);
-    if (idx === -1) return false;
+    // Primeiro todos ao nível 2, depois todos ao 3
+    const lowest = Math.min(...this.units.map((u) => u.level));
+    if (lowest === MAX_LEVEL) return false;
+    const idx = this.units.findIndex((u) => u.level === lowest);
     const old = this.units[idx];
     const def = UNIT_MAP[old.defId];
     if (!this.economy.canUpgradeUnit(def, old.level).ok) return false;
-    this.economy.spendGold(getUpgradeCost(def));
-    const next = CombatUnit.fromPlayerUnit(def, 'player', old.anchorX, old.anchorY, old.anchorCell, 2);
+    this.economy.spendGold(getUpgradeCost(def, old.level));
+    const next = CombatUnit.fromPlayerUnit(def, 'player', old.anchorX, old.anchorY, old.anchorCell, (old.level + 1) as UnitLevel);
     next.inheritStats(old);
     this.units[idx] = next;
     if (!this.muted) {
@@ -242,6 +122,19 @@ export class RivalKingdom {
     }
     this.notify();
     return true;
+  }
+
+  /** Nos chefes e na Arena (ou com o exército completo), invoca o melhor guardião que o ouro permitir. */
+  private considerGuardian(): void {
+    if (this.guardian || this.units.length < this.economy.getMaxUnits() || this.units.some((u) => u.level === 1)) return;
+    const maxed = this.units.every((u) => u.level === MAX_LEVEL);
+    const wave = this.waves.getCurrentWaveDef();
+    if (!maxed && wave && !wave.isBossWave) return;
+    const best = [...GUARDIAN_LIST].sort((a, b) => b.cost - a.cost).find((g) => this.economy.canAfford(g.cost));
+    if (!best) return;
+    this.economy.spendGold(best.cost);
+    this.summonGuardian(best.id, this.waves.getCompletedCount() + 1);
+    this.notify();
   }
 
   private findFreeSlot(front: boolean): GridCell | null {
@@ -253,9 +146,5 @@ export class RivalKingdom {
       return { col, row };
     }
     return null;
-  }
-
-  private notify(): void {
-    if (!this.muted) this.events.emit('rivalChanged', this.getStatus());
   }
 }

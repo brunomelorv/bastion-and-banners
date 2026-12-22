@@ -1,8 +1,10 @@
 import Phaser from 'phaser';
 import { ENEMIES } from '../../data/enemies';
-import { UnitLevel } from '../../data/types';
+import { SUMMONS } from '../../data/summons';
+import { RaceId, UnitLevel } from '../../data/types';
 import { UNITS } from '../../data/units';
 import { drawCharacter, getSheetSpec, POSES } from './CharacterArt';
+import { paintSpellTextures } from './SpellTextures';
 import { paintCitadel, paintForest, paintPvpArena, paintTdField } from './FieldArt';
 
 type Ctx = CanvasRenderingContext2D;
@@ -13,17 +15,32 @@ export const RENDER_SCALE = 2;
 const SHEET_COLS = 4;
 
 export function charKey(defId: string, level: UnitLevel = 1): string {
-  return level === 2 ? `char_${defId}_l2` : `char_${defId}`;
+  return level > 1 ? `char_${defId}_l${level}` : `char_${defId}`;
 }
 
-/** Gera todas as texturas e animações do jogo (executado uma única vez por cena). */
+/** Folha de quadros de uma tropa, gerada na primeira vez em que ela é usada. */
+export function ensureCharacter(scene: Phaser.Scene, defId: string, level: UnitLevel): string {
+  const key = charKey(defId, level);
+  if (!scene.textures.exists(key)) createCharacterSheet(scene, defId, level);
+  return key;
+}
+
+/** Descarta as tropas das raças que não estão na partida, para não acumular memória entre partidas. */
+export function releaseUnusedRaces(scene: Phaser.Scene, inUse: RaceId[]): void {
+  for (const u of UNITS) {
+    if (inUse.includes(u.race)) continue;
+    for (const level of [1, 2, 3] as const) {
+      const key = charKey(u.id, level);
+      if (scene.textures.exists(key)) scene.textures.remove(key);
+    }
+  }
+}
+
+/** Gera as texturas compartilhadas do jogo (executado uma única vez por cena). */
 export function ensureGameTextures(scene: Phaser.Scene): void {
   if (scene.textures.exists('citadel')) return;
 
-  for (const id of [...UNITS.map((u) => u.id), ...Object.keys(ENEMIES)]) {
-    createCharacterSheet(scene, id);
-  }
-  for (const u of UNITS) createCharacterSheet(scene, u.id, 2);
+  for (const id of [...Object.keys(ENEMIES), ...Object.keys(SUMMONS)]) createCharacterSheet(scene, id);
   createFxTextures(scene);
   canvasTexture(scene, 'map_td', 1024, 640, RENDER_SCALE, paintTdField);
   canvasTexture(scene, 'map_forest', 256, 256, RENDER_SCALE, paintForest);
@@ -94,6 +111,7 @@ function createFxTextures(scene: Phaser.Scene): void {
     c.fill();
   };
 
+  paintSpellTextures(fx);
   fx('fx_glow', 64, (c) => radial(c, 32, [[0, 1], [0.25, 0.65], [0.6, 0.18], [1, 0]]));
   fx('fx_smoke', 64, (c) => {
     for (const [x, y, r] of [[-8, 4, 18], [9, 6, 16], [0, -8, 18], [4, 2, 20]]) {

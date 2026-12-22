@@ -8,7 +8,7 @@ interface ScheduledSpawn {
 }
 
 export class WaveManager {
-  private currentWaveIndex: number = 0; // 0..9
+  private currentWaveIndex: number = 0;
   private elapsedInWave: number = 0;
   private spawnQueue: ScheduledSpawn[] = [];
   private active: boolean = false;
@@ -16,6 +16,12 @@ export class WaveManager {
   reset(): void {
     this.currentWaveIndex = 0;
     this.elapsedInWave = 0;
+    this.spawnQueue = [];
+    this.active = false;
+  }
+
+  jumpTo(waveNumber: number): void {
+    this.currentWaveIndex = waveNumber - 1;
     this.spawnQueue = [];
     this.active = false;
   }
@@ -38,6 +44,10 @@ export class WaveManager {
 
   isWaveActive(): boolean {
     return this.active;
+  }
+
+  getCompletedCount(): number {
+    return this.currentWaveIndex;
   }
 
   hasMoreWaves(): boolean {

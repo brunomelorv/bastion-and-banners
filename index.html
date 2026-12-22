@@ -49,7 +49,7 @@
             <span class="metric-icon">⚔️</span>
             <div class="metric-values">
               <span class="metric-label">Wave</span>
-              <span id="hud-wave" class="metric-number">1 / 10</span>
+              <span id="hud-wave" class="metric-number">1 / 20</span>
             </div>
           </div>
 
@@ -57,7 +57,7 @@
             <span class="metric-icon">🛡️</span>
             <div class="metric-values">
               <span class="metric-label">Exército</span>
-              <span id="hud-unit-cap" class="metric-number">0 / 12</span>
+              <span id="hud-unit-cap" class="metric-number">0 / 20</span>
             </div>
           </div>
         </div>
@@ -117,6 +117,15 @@
             <div id="unit-shop-list" class="unit-shop-list"></div>
           </section>
 
+          <!-- Guardiões: invocação paga para uma única batalha -->
+          <section id="guardian-section" class="panel-section guardian-section">
+            <div class="panel-header">
+              <h3>Invocar Guardião</h3>
+              <span class="passive-pill" title="Luta só a próxima batalha e não ocupa vaga no exército">1 batalha</span>
+            </div>
+            <div id="guardian-list" class="guardian-list"></div>
+          </section>
+
           <!-- Inspector (Hover or Selected Unit) -->
           <section id="inspector-section" class="panel-section inspector-section">
             <div class="panel-header">
@@ -144,11 +153,14 @@
             <div class="brand-crest">⚜️</div>
             <h1>Bastion &amp; Banners</h1>
             <p class="subtitle">
-              Fantasy Tower Defense Auto Battler — Escolha sua raça, resista às mesmas 10 waves que o reino rival e decida tudo na Arena.
+              Fantasy Tower Defense Auto Battler — Escolha sua raça, resista às mesmas 20 waves que o reino rival e decida tudo na Arena.
             </p>
           </div>
 
-          <div id="race-cards-grid" class="race-cards-grid"></div>
+          <div class="race-picker">
+            <div id="race-cards-grid" class="race-cards-grid" role="group" aria-label="Raças"></div>
+            <section id="race-detail" class="race-detail" aria-live="polite"></section>
+          </div>
 
           <div id="difficulty-picker" class="difficulty-picker" role="group" aria-label="Dificuldade"></div>
 
@@ -156,15 +168,70 @@
             <div class="rules-summary">
               <span>🪙 500 Ouro inicial</span>
               <span>•</span>
-              <span>🛡️ Até 12 unidades</span>
+              <span>🛡️ Até 20 tropas</span>
               <span>•</span>
-              <span>🐉 Chefes nas Waves 5 e 10</span>
+              <span>🐉 Chefes nas Waves 5, 10, 15 e 20</span>
               <span>•</span>
               <span>⚔️ Arena PvP Automática</span>
             </div>
-            <button id="btn-confirm-race" class="btn btn-primary btn-lg" disabled>
-              Selecione uma Raça
-            </button>
+            <div class="race-modal-actions">
+              <button id="btn-open-lobby" class="btn btn-secondary btn-lg">🌐 Jogar online</button>
+              <button id="btn-confirm-race" class="btn btn-primary btn-lg" disabled>
+                Selecione uma Raça
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Screen: Salas online -->
+      <div id="screen-lobby" class="overlay-screen hidden">
+        <div class="modal-shell lobby-modal">
+          <div class="lobby-top">
+            <button id="lobby-back" class="btn btn-ghost">← Voltar</button>
+            <h2 id="lobby-title">Jogar Online</h2>
+            <span id="lobby-status" class="lobby-status" role="status"></span>
+          </div>
+          <p id="lobby-error" class="lobby-error hidden" role="alert"></p>
+
+          <div id="lobby-home" class="lobby-home">
+            <section class="lobby-card">
+              <label class="field-label" for="lobby-name">Seu nome</label>
+              <input id="lobby-name" class="text-input" maxlength="16" autocomplete="off" placeholder="Comandante" />
+              <h3>Criar sala</h3>
+              <p class="muted-hint">Você recebe um código e um link para mandar a quem vai jogar.</p>
+              <div class="lobby-buttons">
+                <button id="lobby-create-private" class="btn btn-primary">🔒 Sala com convite</button>
+                <button id="lobby-create-public" class="btn btn-secondary">🌍 Sala aberta</button>
+              </div>
+              <h3>Entrar com código</h3>
+              <form id="lobby-join-form" class="lobby-join">
+                <input id="lobby-code" class="text-input code-input" maxlength="4" autocomplete="off" placeholder="ABCD" aria-label="Código da sala" />
+                <button class="btn btn-primary" type="submit">Entrar</button>
+              </form>
+            </section>
+            <section class="lobby-card">
+              <h3>Salas abertas</h3>
+              <div id="lobby-rooms" class="lobby-rooms"></div>
+            </section>
+          </div>
+
+          <div id="lobby-room" class="lobby-room hidden">
+            <div class="room-invite">
+              <div>
+                <span class="field-label">Código da sala</span>
+                <strong id="room-code" class="room-code"></strong>
+              </div>
+              <button id="room-copy" class="btn btn-secondary">🔗 Copiar link do convite</button>
+            </div>
+            <div id="room-players" class="room-players"></div>
+            <div id="room-options" class="room-options"></div>
+            <h3>Sua raça <small>(só é revelada quando a partida começa)</small></h3>
+            <div id="room-races" class="room-races" role="group" aria-label="Sua raça"></div>
+            <div class="room-footer">
+              <span id="room-hint" class="muted-hint"></span>
+              <button id="room-ready" class="btn btn-primary btn-lg"></button>
+            </div>
           </div>
         </div>
       </div>
@@ -175,7 +242,7 @@
           <span class="eyebrow-tag">FASE FINAL — ARENA PVP</span>
           <h2>Confronto dos Exércitos</h2>
           <p class="subtitle">
-            Sua cidadela sobreviveu às 10 waves! Os exércitos agora entram na Arena para um combate automático decisivo.
+            Sua cidadela sobreviveu às 20 waves! Os exércitos agora entram na Arena para um combate automático decisivo.
           </p>
           <div id="pvp-matchup" class="pvp-matchup"></div>
           <div class="pvp-intro-actions">

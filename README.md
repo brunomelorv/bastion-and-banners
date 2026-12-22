@@ -1,10 +1,10 @@
 # Bastion & Banners
 
-Tower defense com auto battler em um mundo de fantasia. Escolha uma raça, monte seu exército e defenda a cidadela por 10 waves, enquanto um reino rival enfrenta as mesmas hordas ao seu lado. Se os dois resistirem, os exércitos se encontram na arena.
+Tower defense com auto battler em um mundo de fantasia. Escolha uma raça, monte seu exército e defenda a cidadela por 20 waves, enquanto um reino rival enfrenta as mesmas hordas ao seu lado. O rival pode ser o computador ou outra pessoa, em uma sala online. Se os dois resistirem, os exércitos se encontram na arena.
 
 Feito com TypeScript, Phaser 3 e Vite. Personagens, cenários, efeitos e sons são gerados por código, sem arquivos de imagem ou áudio.
 
-![Combate na wave 7](docs/combate.png)
+![Combate contra Azgaroth na wave 20](docs/combate.png)
 
 ## Como rodar
 
@@ -23,15 +23,30 @@ Depois, abra http://localhost:5173.
 |---|---|
 | `npm run dev` | Inicia o servidor de desenvolvimento |
 | `npm run dev -- --host` | Também libera o acesso para outros aparelhos da mesma rede |
+| `npm run online` | Gera a versão final e inicia o jogo com as salas online, em http://localhost:8080 |
+| `npm start` | Inicia o servidor sem gerar de novo (a porta muda com `PORT=9000 npm start`) |
 | `npm run build` | Verifica os tipos e gera a versão final em `dist/` |
 | `npm run preview` | Serve a versão gerada em `dist/` |
+
+## Jogar online
+
+![Sala de espera](docs/sala.png)
+
+1. Quem hospeda roda `npm run online`. O terminal mostra os endereços do jogo.
+2. Na mesma rede, a outra pessoa abre o endereço `http://192.168...` mostrado. Pela internet, é preciso liberar a porta no roteador, usar um túnel ou hospedar o servidor.
+3. Clique em **Jogar online**, crie uma sala e mande o código ou o link do convite. Salas abertas também aparecem na lista.
+4. Cada pessoa escolhe a raça em segredo e confirma. Quem criou a sala define a dificuldade e o ritmo.
+
+As waves começam ao mesmo tempo para os dois, quando ambos estiverem prontos ou o tempo acabar. Se a conexão cair, há 45 segundos para voltar sem perder a partida. Recarregar ou fechar a página conta como desistência.
+
+O servidor (`server/`) precisa ficar ligado, então hospedagens só de arquivos, como o GitHub Pages, servem apenas para jogar contra o computador. As salas ficam na memória e somem quando ele reinicia. A simulação roda nos navegadores, sem proteção contra trapaça: jogue com quem você confia.
 
 ## Como jogar
 
 1. Escolha a raça e a dificuldade: Normal, Difícil ou Pesadelo.
-2. Compre tropas e posicione em qualquer ponto livre do campo. O limite é de 12.
+2. Compre tropas e posicione em qualquer ponto livre do campo. O limite é de 20.
 3. Inicie a wave. O combate é automático, mas você ainda pode recrutar reforços.
-4. Entre as waves, use o ouro para evoluir tropas ao nível 2, com novos atributos, visual e magias mais fortes.
+4. Entre as waves, use o ouro para evoluir tropas até o nível 3, com novos atributos, visual e magias mais fortes, ou invocar um guardião para a próxima batalha.
 5. Vença destruindo o exército rival na arena, ou antes disso, se a cidadela dele cair.
 
 ### Controles
@@ -49,14 +64,34 @@ Depois, abra http://localhost:5173.
 
 ## Raças
 
-| Raça | Passiva |
-|---|---|
-| Orcs da Horda de Ferro | Mais dano e mais vida |
-| Vampiros da Corte Carmesim | Roubo de vida, velocidade de ataque e vida extra |
-| Elfos da Floresta Estelar | Mais alcance, velocidade de ataque e críticos |
-| Paladinos da Aurora Dourada | Redução de dano e curas mais fortes |
+![Escolha entre as 12 raças](docs/racas.png)
 
-Cada raça tem seis tropas: tank, DPS, healer, ranged, support e assassin.
+| Raça | Estilo | Passiva |
+|---|---|---|
+| Orcs | Força bruta | Quanto menos vida, mais dano |
+| Vampiros | Sustentação | Roubo de vida; invocam morcegos |
+| Elfos | Precisão | Alcance, velocidade de ataque e críticos |
+| Paladinos | Defesa e cura | Redução de dano, curas mais fortes e regeneração |
+| Mortos-vivos | Invocação | Cada tropa volta uma vez por batalha; necromantes ressuscitam aliados |
+| Anões | Resistência | Armadura pesada; engenheiros constroem torretas |
+| Draconianos | Dano em área | Ataques queimam e magias alcançam mais longe |
+| Demônios | Sacrifício | Mais dano a cada aliado morto; diabretes explosivos |
+| Elementais | Controle | Elementos diferentes no mesmo alvo causam uma reação |
+| Feras | Velocidade | Movimento e ataque mais rápidos |
+| Elfos Negros | Assassinato | Mais dano contra alvos isolados; veneno e invisibilidade |
+| Celestiais | Suporte divino | Escudo periódico para o exército inteiro |
+
+Cada raça tem seis tropas: tank, DPS, healer, ranged, support e assassin. Morcegos, esqueletos, diabretes e torretas são temporários e não contam no limite de 20.
+
+## Guardiões
+
+Criaturas poderosas compradas com ouro. Lutam uma única batalha e não ocupam vaga no exército.
+
+| Guardião | Preço | Papel |
+|---|---|---|
+| Golem Guardião | 350 | Ganha escudo e provoca os inimigos |
+| Espírito da Aurora | 500 | Cura o exército |
+| Dragão Ancestral | 900 | Meteoros em área; bom contra chefes e na arena |
 
 ## Inimigos para ficar de olho
 
@@ -64,6 +99,10 @@ Cada raça tem seis tropas: tank, DPS, healer, ranged, support e assassin.
 - **Gárgula Alada:** voa direto para a cidadela. Só ataques à distância e assassinos a alcançam.
 - **Grukk, o Quebra-Muralhas:** mini-chefe da wave 5, que chama goblins quando está ferido.
 - **Lorde Dragão Malakor:** chefe da wave 10, com uma segunda fase abaixo de metade da vida.
+- **Colosso de Cerco:** lento, mas destrói a cidadela em poucos golpes.
+- **Arauto do Vazio:** deixa grupos de tropas lentos e vulneráveis.
+- **Rainha Lich Veyra:** chefe da wave 15, congela tropas agrupadas.
+- **Azgaroth, Devorador de Reinos:** chefe final da wave 20.
 
 ## Estrutura do código
 
@@ -74,12 +113,14 @@ src/
 │   ├── core/      Regras e simulação, sem depender do Phaser
 │   ├── phaser/    Cena, câmera, arte procedural e efeitos
 │   └── audio/     Sons sintetizados com Web Audio
+├── net/           Conexão com as salas online
 ├── ui/            Interface em HTML
 └── styles/
+server/            Servidor das salas e do jogo pronto
 ```
 
 Para mexer no balanceamento, comece por `src/data/balance.ts` e `src/data/difficulty.ts`.
 
 ## Estado atual
 
-O rival é controlado pelo computador; ainda não há multiplayer online. A partida também não é salva ao recarregar a página.
+As partidas, contra o computador ou online, não são salvas ao recarregar a página.

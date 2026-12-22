@@ -1,6 +1,6 @@
 import { BALANCE_CONFIG } from '../../data/balance';
 import { UnitDef, UnitLevel } from '../../data/types';
-import { getUpgradeCost } from '../../data/upgrades';
+import { getUpgradeCost, MAX_LEVEL } from '../../data/upgrades';
 
 export class EconomyManager {
   private gold: number = BALANCE_CONFIG.economy.startingGold;
@@ -40,8 +40,8 @@ export class EconomyManager {
   }
 
   canUpgradeUnit(def: UnitDef, level: UnitLevel): { ok: boolean; reason?: string } {
-    if (level >= 2) return { ok: false, reason: 'Esta tropa já está no nível máximo.' };
-    const cost = getUpgradeCost(def);
+    if (level >= MAX_LEVEL) return { ok: false, reason: 'Esta tropa já está no nível máximo.' };
+    const cost = getUpgradeCost(def, level);
     if (!this.canAfford(cost)) return { ok: false, reason: `Ouro insuficiente (evoluir custa ${cost}g).` };
     return { ok: true };
   }
@@ -56,6 +56,11 @@ export class EconomyManager {
     if (amount <= 0) return;
     this.gold += amount;
     this.totalGoldEarned += amount;
+  }
+
+  /** Devolve um gasto cancelado, sem contar como ouro ganho. */
+  refund(amount: number): void {
+    this.gold += amount;
   }
 
   getSellRefund(unitCost: number): number {

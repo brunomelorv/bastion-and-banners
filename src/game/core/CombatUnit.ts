@@ -1,12 +1,16 @@
 import { BALANCE_CONFIG } from '../../data/balance';
 import { RACES } from '../../data/races';
+import { SummonDef } from '../../data/summons';
 import { EnemyModifiers } from '../../data/difficulty';
+import { GuardianDef } from '../../data/guardians';
 import { getLeveledDef } from '../../data/upgrades';
 import {
   AttackType,
   BossPhaseDef,
+  ElementId,
   EnemyDef,
   GridCell,
+  RacialPassiveDef,
   RaceId,
   SpecialAbilityDef,
   TeamSide,
@@ -16,10 +20,22 @@ import {
 } from '../../data/types';
 
 export interface ActiveStatus {
-  kind: 'damage_buff' | 'speed_buff' | 'slow' | 'vulnerable' | 'taunt';
+  kind:
+    | 'damage_buff'
+    | 'speed_buff'
+    | 'slow'
+    | 'vulnerable'
+    | 'taunt'
+    | 'burn'
+    | 'poison'
+    | 'freeze'
+    | 'weaken'
+    | 'stealth';
   value: number;
   remaining: number;
   sourceId?: string;
+  /** quem recebe o crédito pelo dano contínuo */
+  source?: CombatUnit;
 }
 
 let nextRuntimeId = 1;
@@ -38,6 +54,14 @@ export class CombatUnit {
   readonly flying: boolean;
   readonly deathBlast?: EnemyDef['deathBlast'];
   readonly phase2?: BossPhaseDef;
+  readonly passive: Partial<RacialPassiveDef>;
+  readonly hovers: boolean;
+  readonly element?: ElementId;
+  /** criatura ou estrutura temporária; dano e abates contam para o dono */
+  readonly owner?: CombatUnit;
+  readonly isStructure: boolean;
+  /** invocado com ouro para uma única batalha */
+  readonly isGuardian: boolean;
   readonly cost: number;
   readonly goldReward: number;
   readonly baseDamage: number;
@@ -66,6 +90,17 @@ export class CombatUnit {
   alive: boolean = true;
   /** chefe já entrou na segunda fase */
   enraged: boolean = false;
+  /** ressurreição racial já gasta nesta batalha */
+  reviveUsed: boolean = false;
+  /** aliados perdidos nesta batalha (passiva dos Demônios) */
+  deathStacks: number = 0;
+  /** último elemento aplicado neste alvo */
+  elementMark: { element: ElementId; remaining: number } | null = null;
+  reactionCooldown: number = 0;
+  /** relógios dos efeitos periódicos */
+  effectClock: number = 0;
+  wardClock: number = 0;
+  lifetime: number = Infinity;
 
   x: number;
   y: number;
@@ -104,6 +139,12 @@ export class CombatUnit {
     flying?: boolean;
     deathBlast?: EnemyDef['deathBlast'];
     phase2?: BossPhaseDef;
+    passive?: RacialPassiveDef;
+    hovers?: boolean;
+    element?: ElementId;
+    owner?: CombatUnit;
+    isStructure?: boolean;
+    isGuardian?: boolean;
     cost: number;
     goldReward: number;
     baseDamage: number;
@@ -139,6 +180,12 @@ export class CombatUnit {
     this.flying = params.flying ?? false;
     this.deathBlast = params.deathBlast;
     this.phase2 = params.phase2;
+    this.passive = params.passive ?? {};
+    this.hovers = params.hovers ?? false;
+    this.element = params.element;
+    this.owner = params.owner;
+    this.isStructure = params.isStructure ?? false;
+    this.isGuardian = params.isGuardian ?? false;
     this.cost = params.cost;
     this.goldReward = params.goldReward;
     this.baseDamage = params.baseDamage;
@@ -170,7 +217,7 @@ export class CombatUnit {
 
     // Cooldown inicial pequeno para habilidades não dispararem no frame 0
     if (this.ability) {
-      this.abilityCooldown = this.ability.cooldown * 0.45;
+      this.abilityCooldown = this.ability.primed ? 0 : this.ability.cooldown * 0.45;
     }
   }
 
@@ -185,6 +232,7 @@ export class CombatUnit {
     const def = getLeveledDef(baseDef, level);
     const race = RACES[def.race];
     const p = race.passive;
+    const growth = BALANCE_CONFIG.upgrade.passiveMultiplier[level === 3 ? 3 : 2];
 
     const maxHp = Math.round(def.maxHp * (p.hpMultiplier ?? 1));
     const damage = Math.round(def.damage * (p.damageMultiplier ?? 1));
@@ -204,16 +252,33 @@ export class CombatUnit {
       cost: def.cost,
       goldReward: 0,
       baseDamage: 0,
-      scale: (def.unitClass === 'tank' ? 1.08 : 1.0) * (level === 2 ? BALANCE_CONFIG.upgrade.scale : 1),
+      scale: (def.unitClass === 'tank' ? 1.08 : 1.0) * BALANCE_CONFIG.upgrade.scale[level],
       primaryColor: race.primaryColor,
-      accentColor: race.accentColor,
+      accentColor: def.tint ?? race.accentColor,
       weaponTag: def.weaponTag,
-      ability: def.ability,
+      passive:
+        level > 1
+          ? {
+              ...p,
+              reviveHpRatio: p.reviveHpRatio && p.reviveHpRatio * growth,
+              allyDeathDamage: p.allyDeathDamage && p.allyDeathDamage * growth,
+            }
+          : p,
+      hovers: def.hovers,
+      element: def.element,
+      deathBlast: def.deathBlast && {
+        radius: def.deathBlast.radius,
+        damage: Math.round(def.deathBlast.damage * (def.damage / baseDef.damage)),
+      },
+      ability:
+        p.areaMultiplier && def.ability.radius
+          ? { ...def.ability, radius: Math.round(def.ability.radius * p.areaMultiplier) }
+          : def.ability,
       maxHp,
       damage,
       attackSpeed,
       range,
-      moveSpeed: def.moveSpeed,
+      moveSpeed: def.moveSpeed * (p.moveSpeedMultiplier ?? 1),
       lifesteal: p.lifesteal ?? 0,
       critChance: p.critChance ?? (def.unitClass === 'assassin' ? 0.2 : 0.05),
       critMultiplier: p.critMultiplier ?? BALANCE_CONFIG.combat.defaultCritMultiplier,
@@ -222,6 +287,84 @@ export class CombatUnit {
       x,
       y,
       anchorCell,
+    });
+  }
+
+  static fromSummon(def: SummonDef, owner: CombatUnit, x: number, y: number, power: number): CombatUnit {
+    const p = owner.passive;
+    const hp = def.maxHp * power * (def.structure ? (p.structureMultiplier ?? 1) : 1);
+    const unit = new CombatUnit({
+      defId: def.id,
+      level: 1,
+      name: def.name,
+      team: owner.team,
+      race: owner.race,
+      unitClass: def.unitClass,
+      attackType: def.attackType,
+      isBoss: false,
+      isWaveEnemy: false,
+      cost: 0,
+      goldReward: 0,
+      baseDamage: 0,
+      scale: def.scale,
+      primaryColor: def.color,
+      accentColor: def.accentColor,
+      deathBlast: def.deathBlast && {
+        radius: def.deathBlast.radius,
+        damage: Math.round(def.deathBlast.damage * power),
+      },
+      hovers: def.hovers,
+      owner,
+      isStructure: def.structure,
+      maxHp: Math.round(hp),
+      damage: Math.round(def.damage * power),
+      attackSpeed: def.attackSpeed,
+      range: def.range,
+      moveSpeed: def.moveSpeed,
+      lifesteal: 0,
+      critChance: 0.05,
+      critMultiplier: 1.5,
+      damageReduction: 0,
+      healPowerMultiplier: 1,
+      x,
+      y,
+      anchorCell: { col: -1, row: -1 },
+    });
+    unit.lifetime = def.lifetime;
+    return unit;
+  }
+
+  static fromGuardian(def: GuardianDef, team: TeamSide, x: number, y: number, power: number): CombatUnit {
+    return new CombatUnit({
+      defId: def.id,
+      level: 1,
+      name: def.name,
+      team,
+      unitClass: def.unitClass,
+      attackType: def.attackType,
+      isBoss: false,
+      isWaveEnemy: false,
+      isGuardian: true,
+      cost: def.cost,
+      goldReward: 0,
+      baseDamage: 0,
+      scale: def.scale,
+      primaryColor: def.color,
+      accentColor: def.accentColor,
+      ability: def.ability,
+      maxHp: Math.round(def.maxHp * power),
+      damage: Math.round(def.damage * power),
+      attackSpeed: def.attackSpeed,
+      range: def.range,
+      moveSpeed: def.moveSpeed,
+      lifesteal: 0,
+      critChance: 0.1,
+      critMultiplier: BALANCE_CONFIG.combat.defaultCritMultiplier,
+      damageReduction: def.unitClass === 'tank' ? 0.2 : 0.08,
+      healPowerMultiplier: power,
+      x,
+      y,
+      anchorCell: { col: -1, row: -1 },
     });
   }
 
@@ -290,17 +433,25 @@ export class CombatUnit {
     this.shield = 0;
     this.shieldTimer = 0;
     this.statuses = [];
+    this.reviveUsed = false;
+    this.deathStacks = 0;
+    this.elementMark = null;
+    this.reactionCooldown = 0;
+    this.effectClock = 0;
+    this.wardClock = 0;
     this.attackCooldown = 0;
     this.hitFlashTimer = 0;
     this.attackAnimTimer = 0;
     if (this.ability) {
-      this.abilityCooldown = this.ability.cooldown * 0.4;
+      this.abilityCooldown = this.ability.primed ? 0 : this.ability.cooldown * 0.4;
     }
     this.x = this.anchorX;
     this.y = this.anchorY;
   }
 
   tickTimers(dt: number): void {
+    if (this.reactionCooldown > 0) this.reactionCooldown -= dt;
+    if (this.elementMark && (this.elementMark.remaining -= dt) <= 0) this.elementMark = null;
     if (this.attackCooldown > 0) this.attackCooldown = Math.max(0, this.attackCooldown - dt);
     if (this.abilityCooldown > 0) this.abilityCooldown = Math.max(0, this.abilityCooldown - dt);
     if (this.hitFlashTimer > 0) this.hitFlashTimer = Math.max(0, this.hitFlashTimer - dt);
@@ -328,6 +479,7 @@ export class CombatUnit {
       existing.value = Math.max(existing.value, status.value);
       existing.remaining = Math.max(existing.remaining, status.remaining);
       existing.sourceId = status.sourceId ?? existing.sourceId;
+      existing.source = status.source ?? existing.source;
     } else {
       this.statuses.push({ ...status });
     }
@@ -344,8 +496,11 @@ export class CombatUnit {
     let mult = this.enraged ? this.phase2!.damageMultiplier : 1;
     for (const s of this.statuses) {
       if (s.kind === 'damage_buff') mult += s.value;
+      if (s.kind === 'weaken') mult -= s.value;
     }
-    return Math.round(this.baseAttackDamage * mult);
+    mult += (this.passive.rageDamage ?? 0) * (1 - this.getHpRatio());
+    mult += (this.passive.allyDeathDamage ?? 0) * Math.min(5, this.deathStacks);
+    return Math.round(this.baseAttackDamage * Math.max(0.3, mult));
   }
 
   getEffectiveAttackSpeed(): number {
@@ -365,6 +520,10 @@ export class CombatUnit {
     return Math.max(18, this.baseMoveSpeed * mult);
   }
 
+  hasStatus(kind: ActiveStatus['kind']): boolean {
+    return this.statuses.some((s) => s.kind === kind);
+  }
+
   getTauntTargetId(): string | null {
     const taunt = this.statuses.find((s) => s.kind === 'taunt');
     return taunt?.sourceId ?? null;
@@ -374,7 +533,7 @@ export class CombatUnit {
     return this.maxHp > 0 ? this.hp / this.maxHp : 0;
   }
 
-  takeDamage(rawAmount: number): { actualDamage: number; absorbedByShield: number; killed: boolean } {
+  takeDamage(rawAmount: number): { actualDamage: number; absorbedByShield: number; killed: boolean; revived?: boolean } {
     if (!this.alive) return { actualDamage: 0, absorbedByShield: 0, killed: false };
 
     let vulnMult = 1;
@@ -396,6 +555,12 @@ export class CombatUnit {
     this.hitFlashTimer = 0.14;
 
     let killed = false;
+    if (this.hp <= 0 && this.passive.reviveHpRatio && !this.reviveUsed) {
+      this.reviveUsed = true;
+      this.hp = Math.round(this.maxHp * this.passive.reviveHpRatio);
+      this.statuses = [];
+      return { actualDamage: finalDmg, absorbedByShield, killed: false, revived: true };
+    }
     if (this.hp <= 0) {
       this.alive = false;
       killed = true;

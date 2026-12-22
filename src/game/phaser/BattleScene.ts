@@ -1,15 +1,16 @@
 import Phaser from 'phaser';
 import { BALANCE_CONFIG } from '../../data/balance';
 import { RACES } from '../../data/races';
-import { AbilityEffectType, GridCell } from '../../data/types';
-import { UNIT_MAP } from '../../data/units';
+import { AbilityEffectType, GridCell, RaceId, UnitLevel } from '../../data/types';
+import { getUnitsByRace, UNIT_MAP } from '../../data/units';
+import { MAX_LEVEL } from '../../data/upgrades';
 import { CombatUnit } from '../core/CombatUnit';
 import { FloatingFeedbackEvent } from '../core/EventBus';
 import { GameController, RIVAL_OFFSET_X } from '../core/GameController';
 import { SoundEngine, SoundName } from '../audio/SoundEngine';
 import { getSheetSpec } from './CharacterArt';
 import { SpellFx } from './SpellFx';
-import { charKey, ensureGameTextures, RENDER_SCALE } from './SpriteFactory';
+import { ensureCharacter, ensureGameTextures, releaseUnusedRaces, RENDER_SCALE } from './SpriteFactory';
 
 interface UnitVisual {
   container: Phaser.GameObjects.Container;
@@ -30,7 +31,7 @@ interface UnitVisual {
   speed: number;
   stride: number;
   idleOffset: number;
-  /** seta de evolução disponível (tropas do jogador, nível 1) */
+  /** seta de evolução disponível (tropas do jogador abaixo do nível máximo) */
   upgradeHint?: Phaser.GameObjects.Image;
 }
 
@@ -52,6 +53,8 @@ const OVERVIEW_ZOOM = VIEW_W / (WORLD_W + 40);
 const PAN_SPEED = 1250;
 /** Altura de voo desenhada para criaturas aladas. */
 const FLIGHT_HEIGHT = 20;
+/** Altura das tropas que pairam (dragão jovem, harpia, morcegos). */
+const HOVER_HEIGHT = 12;
 
 const ABILITY_SOUND: Record<AbilityEffectType, SoundName> = {
   shield_taunt: 'shield',
@@ -63,6 +66,10 @@ const ABILITY_SOUND: Record<AbilityEffectType, SoundName> = {
   buff_aura: 'buff',
   debuff_hex: 'hex',
   shadow_strike: 'strike',
+  nova: 'slam',
+  summon: 'deploy',
+  raise_dead: 'hex',
+  blood_sacrifice: 'strike',
 };
 
 export type CameraView = 'home' | 'rival' | 'overview';
@@ -94,6 +101,7 @@ export class BattleScene extends Phaser.Scene {
   private reportedView: CameraView = 'home';
   private keys?: Record<'left' | 'right' | 'up' | 'down', Phaser.Input.Keyboard.Key>;
   private unitVisuals = new Map<string, UnitVisual>();
+  private spriteQueue: Array<{ id: string; level: UnitLevel }> = [];
   private hoverCell: GridCell | null = null;
   private pointerInside = false;
   private unsubscribers: Array<() => void> = [];
@@ -135,6 +143,22 @@ export class BattleScene extends Phaser.Scene {
     this.bindEvents();
   }
 
+  /** Gera aos poucos as tropas das raças em jogo e descarta as da partida anterior. */
+  private prepareArmies(): void {
+    const races = this.racesInPlay();
+    this.spriteQueue = ([1, 2, 3] as const).flatMap((level) =>
+      races.flatMap((race) => getUnitsByRace(race).map((u) => ({ id: u.id, level })))
+    );
+    // Espera os corpos da partida anterior sumirem; as raças são relidas porque outra partida pode ter começado
+    this.time.delayedCall(1500, () => releaseUnusedRaces(this, this.racesInPlay()));
+  }
+
+  private racesInPlay(): RaceId[] {
+    return [this.controller.getStateSnapshot().raceId, this.controller.getRival()?.raceId].filter(
+      (r): r is RaceId => Boolean(r)
+    );
+  }
+
   private bindEvents(): void {
     this.unsubscribers.push(
       this.controller.events.on('sceneReset', ({ mode }) => {
@@ -142,6 +166,7 @@ export class BattleScene extends Phaser.Scene {
         this.clearAllUnitVisuals();
         this.hoverLayer.clear();
         this.setView('home', true);
+        this.prepareArmies();
         if (mode === 'pvp') {
           this.drawPvpArena();
         } else {
@@ -278,6 +303,8 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private inView(x: number): boolean {
+    // Com a aba oculta a partida online continua, mas os efeitos só se acumulariam
+    if (document.hidden) return false;
     return Math.abs(x - this.camX) < VIEW_W / 2 / this.camZoom + 60;
   }
 
@@ -460,15 +487,25 @@ export class BattleScene extends Phaser.Scene {
     const playerRace = this.controller.getRaceId();
     const rivalArmy = this.controller.getRivalArmy();
 
+    const own = {
+      text: playerRace ? `SEU EXÉRCITO • ${RACES[playerRace].name.toUpperCase()}` : 'SEU EXÉRCITO',
+      color: '#fde68a',
+    };
+    const foe = {
+      text: rivalArmy ? `${rivalArmy.ownerName.toUpperCase()} • ${RACES[rivalArmy.raceId].name.toUpperCase()}` : 'RIVAL',
+      color: '#fda4af',
+    };
+    const [left, right] = this.controller.isArenaRightSide() ? [foe, own] : [own, foe];
+
     const leftLabel = this.add
       .text(
         w * 0.25,
         26,
-        playerRace ? `SEU EXÉRCITO • ${RACES[playerRace].name.toUpperCase()}` : 'SEU EXÉRCITO',
+        left.text,
         {
           fontFamily: 'Cinzel, serif',
           fontSize: '14px',
-          color: '#fde68a',
+          color: left.color,
           fontStyle: 'bold',
         }
       )
@@ -479,11 +516,11 @@ export class BattleScene extends Phaser.Scene {
       .text(
         w * 0.75,
         26,
-        rivalArmy ? `${rivalArmy.ownerName.toUpperCase()} • ${RACES[rivalArmy.raceId].name.toUpperCase()}` : 'RIVAL',
+        right.text,
         {
           fontFamily: 'Cinzel, serif',
           fontSize: '14px',
-          color: '#fda4af',
+          color: right.color,
           fontStyle: 'bold',
         }
       )
@@ -497,6 +534,8 @@ export class BattleScene extends Phaser.Scene {
     if (!this.controller) return;
 
     const dt = delta / 1000;
+    const next = this.spriteQueue.shift();
+    if (next) ensureCharacter(this, next.id, next.level);
     this.updateCamera(dt);
     this.controller.update(dt);
     // Recalculado a cada quadro porque a câmera se move mesmo com o mouse parado
@@ -607,7 +646,7 @@ export class BattleScene extends Phaser.Scene {
       // Anel de equipe / seleção
       if (unit.id === selectedId) {
         vis.teamRing.setStrokeStyle(3, 0xfacc15, 1);
-      } else if (unit.team === 'player') {
+      } else if (this.controller.isAlly(unit)) {
         vis.teamRing.setStrokeStyle(2, ox === 0 ? 0x38bdf8 : 0xfb923c, 0.8);
       } else {
         vis.teamRing.setStrokeStyle(2, unit.isBoss ? 0xf97316 : 0xf43f5e, 0.85);
@@ -618,7 +657,7 @@ export class BattleScene extends Phaser.Scene {
       const hpPct = Math.max(0, Math.min(1, unit.hp / unit.maxHp));
       vis.hpFill.width = Math.max(0, barWidth * hpPct);
       vis.hpFill.fillColor =
-        unit.team === 'player'
+        this.controller.isAlly(unit)
           ? hpPct > 0.45
             ? 0x22c55e
             : 0xf59e0b
@@ -654,7 +693,12 @@ export class BattleScene extends Phaser.Scene {
       const pulse = Math.sin(this.time.now * 0.006);
       vis.bubble.setVisible(unit.shield > 0).setAlpha(0.6 + pulse * 0.15);
       const hasBuff = unit.statuses.some((s) => s.kind === 'damage_buff' || s.kind === 'speed_buff');
-      const hasDebuff = unit.statuses.some((s) => s.kind === 'slow' || s.kind === 'vulnerable');
+      const hasDebuff = unit.statuses.some((s) => ['slow', 'vulnerable', 'weaken'].includes(s.kind));
+      for (const kind of ['burn', 'poison', 'freeze'] as const) {
+        if (unit.hasStatus(kind) && Math.random() < dt * 5) {
+          this.fx.statusTick(vis.container.x, vis.container.y - 6 * unit.scale, kind);
+        }
+      }
       vis.aura.setVisible(hasBuff || hasDebuff);
       if (hasBuff || hasDebuff) {
         vis.aura.setTint(hasBuff ? 0xfacc15 : 0xb45cff).setAlpha(0.8 + pulse * 0.2);
@@ -679,7 +723,10 @@ export class BattleScene extends Phaser.Scene {
     vis.speed += (speed - vis.speed) * Math.min(1, dt * 14);
 
     let frame: number;
-    if (unit.attackAnimTimer > 0) {
+    const frozen = unit.hasStatus('freeze');
+    if (frozen) {
+      frame = FRAME_IDLE;
+    } else if (unit.attackAnimTimer > 0) {
       const p = 1 - unit.attackAnimTimer / BALANCE_CONFIG.combat.attackAnimDuration;
       frame = FRAME_ATTACK + Math.max(0, Math.min(3, Math.floor(p * 4)));
     } else if (vis.speed > 14) {
@@ -692,7 +739,11 @@ export class BattleScene extends Phaser.Scene {
     vis.sprite.setFrame(frame, false, false);
     vis.sprite.setScale(vis.spriteScale * unit.facing, vis.spriteScale);
     if (unit.hitFlashTimer > 0.05) vis.sprite.setTint(0xff8f80);
+    else if (frozen) vis.sprite.setTint(0x8fd8ff);
+    else if (unit.hasStatus('burn')) vis.sprite.setTint(0xffbd8a);
+    else if (unit.hasStatus('poison')) vis.sprite.setTint(0xbdf08a);
     else vis.sprite.clearTint();
+    vis.sprite.setAlpha(unit.hasStatus('stealth') ? 0.32 : 1);
 
     vis.container.setPosition(unit.x + vis.ox, unit.y);
     vis.container.setDepth(unit.flying ? 18 : 10 + unit.y * 0.01);
@@ -700,11 +751,12 @@ export class BattleScene extends Phaser.Scene {
 
   private createUnitVisual(unit: CombatUnit, ox: number): UnitVisual {
     const container = this.add.container(unit.x + ox, unit.y);
-    const isDragon = unit.defId === 'boss_malakor';
-    const lift = unit.flying ? FLIGHT_HEIGHT : 0;
+    const isDragon = unit.defId === 'boss_malakor' || unit.defId === 'gua_dragon';
+    const lift = unit.flying ? FLIGHT_HEIGHT : unit.hovers ? HOVER_HEIGHT : 0;
     const spec = getSheetSpec(unit.defId);
     const footY = isDragon ? 24 : 16;
-    const bodyHeight = (isDragon ? 78 : 52) * unit.scale + lift;
+    // No nível 3 a barra sobe para não cobrir a coroa
+    const bodyHeight = ((isDragon ? 78 : 52) + (unit.level === 3 ? 22 : 0)) * unit.scale + lift;
     const ringRadius = isDragon ? 46 : 17 * unit.scale;
 
     const teamRing = this.add.circle(0, footY - 2, ringRadius, 0x000000, 0.34).setScale(1, 0.42);
@@ -721,7 +773,7 @@ export class BattleScene extends Phaser.Scene {
 
     const spriteScale = unit.scale / spec.res;
     const sprite = this.add
-      .image(0, footY - lift, charKey(unit.defId, unit.level), FRAME_IDLE)
+      .image(0, footY - lift, ensureCharacter(this, unit.defId, unit.level), FRAME_IDLE)
       .setOrigin(spec.footX, spec.footY)
       .setScale(spriteScale);
 
@@ -743,10 +795,10 @@ export class BattleScene extends Phaser.Scene {
 
     container.add([teamRing, auraBox, sprite, bubble, barBg, hpFill, shieldFill, manaFill]);
 
-    if (unit.isBoss) {
+    if (unit.isBoss || unit.isGuardian) {
       container.add(
         this.add
-          .text(0, barY - 15, `👑 ${unit.name}`, {
+          .text(0, barY - 15, `${unit.isGuardian ? '✦' : '👑'} ${unit.name}`, {
             fontFamily: 'Cinzel, serif',
             fontSize: '12px',
             fontStyle: 'bold',
@@ -759,16 +811,16 @@ export class BattleScene extends Phaser.Scene {
       );
     }
 
-    if (unit.level === 2) {
+    if (unit.level > 1) {
       // Estrelas de nível ao lado da barra de vida
-      for (const dx of [-5, 5]) {
+      for (const dx of unit.level === 3 ? [-11, 0, 11] : [-5, 5]) {
         container.add(
-          this.add.image(dx, barY - 8, 'fx_spark').setTint(0xffd84a).setScale(0.34).setAngle(dx < 0 ? 0 : 45)
+          this.add.image(dx, barY - 8, 'fx_spark').setTint(0xffd84a).setScale(unit.level === 3 ? 0.28 : 0.34).setAngle(dx > 0 && unit.level === 2 ? 45 : 0)
         );
       }
     }
     let upgradeHint: Phaser.GameObjects.Image | undefined;
-    if (unit.team === 'player' && unit.level === 1 && ox === 0) {
+    if (unit.team === 'player' && unit.level < MAX_LEVEL && ox === 0 && UNIT_MAP[unit.defId]) {
       upgradeHint = this.add.image(barWidth / 2 + 8, barY, 'fx_chevron').setTint(0xffd84a).setScale(0.36).setVisible(false);
       upgradeHint.setData('baseY', barY);
       container.add(upgradeHint);

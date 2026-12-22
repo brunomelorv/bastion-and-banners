@@ -1,4 +1,5 @@
 import { RaceId, UnitClass, UnitDef } from './types';
+import { EXTRA_UNITS } from './unitsExtra';
 
 export const CLASS_LABELS: Record<UnitClass, { name: string; role: string; color: string; icon: string }> = {
   tank: { name: 'Tank', role: 'Absorve dano e protege a linha de frente', color: '#60a5fa', icon: '🛡️' },
@@ -27,6 +28,7 @@ export const UNITS: UnitDef[] = [
     description: 'Muralha de músculos que intercepta hordas e provoca inimigos próximos.',
     ability: {
       id: 'orc_iron_roar',
+      vfx: 'howl',
       name: 'Rugido de Ferro',
       description: 'Ganha escudo de 140 HP e provoca inimigos próximos por 3.5s.',
       effectType: 'shield_taunt',
@@ -53,6 +55,7 @@ export const UNITS: UnitDef[] = [
     description: 'Machado duplo devastador capaz de dilacerar múltiplos inimigos de uma vez.',
     ability: {
       id: 'orc_whirl_cleave',
+      vfx: 'blood',
       name: 'Golpe Dilacerador',
       description: 'Desfere um corte em área causando 185% de dano a inimigos próximos.',
       effectType: 'heavy_cleave',
@@ -78,6 +81,7 @@ export const UNITS: UnitDef[] = [
     description: 'Invoca espíritos ancestrais para regenerar os guerreiros feridos.',
     ability: {
       id: 'orc_ancestral_wave',
+      vfx: 'souls',
       name: 'Pulso Ancestral',
       description: 'Cura o aliado mais ferido e aliados próximos em 115 HP.',
       effectType: 'aoe_heal',
@@ -103,6 +107,7 @@ export const UNITS: UnitDef[] = [
     description: 'Arremessa machados pesados com impacto brutal à média distância.',
     ability: {
       id: 'orc_heavy_barrage',
+      vfx: 'fire',
       name: 'Saraivada de Machados',
       description: 'Lança 3 machados pesados causando 135% de dano em alvos próximos.',
       effectType: 'piercing_volley',
@@ -128,6 +133,7 @@ export const UNITS: UnitDef[] = [
     description: 'Tambores de guerra amplificam a fúria e velocidade de toda a linha próxima.',
     ability: {
       id: 'orc_war_drums',
+      vfx: 'quake',
       name: 'Tambores da Fúria',
       description: 'Concede +28% de dano e +25% de velocidade de ataque a aliados por 4.5s.',
       effectType: 'buff_aura',
@@ -154,6 +160,7 @@ export const UNITS: UnitDef[] = [
     description: 'Salta sobre inimigos feridos ou conjuradores para executá-los rapidamente.',
     ability: {
       id: 'orc_skull_leap',
+      vfx: 'claws',
       name: 'Execução Brutal',
       description: 'Salta no alvo prioritário causando 235% de dano físico.',
       effectType: 'shadow_strike',
@@ -180,6 +187,7 @@ export const UNITS: UnitDef[] = [
     description: 'Armadura amaldiçoada que drena sangue inimigo enquanto segura a frente.',
     ability: {
       id: 'vamp_blood_aegis',
+      vfx: 'blood',
       name: 'Manto de Sangue',
       description: 'Cria escudo de 160 HP e provoca inimigos ao redor por 3.5s.',
       effectType: 'shield_taunt',
@@ -206,6 +214,7 @@ export const UNITS: UnitDef[] = [
     description: 'Esgrimista veloz que se mantém vivo graças ao roubo de vida frenético.',
     ability: {
       id: 'vamp_crimson_flurry',
+      vfx: 'blood',
       name: 'Dança Carmesim',
       description: 'Corte giratório que causa 190% de dano em área com roubo de vida.',
       effectType: 'heavy_cleave',
@@ -231,6 +240,7 @@ export const UNITS: UnitDef[] = [
     description: 'Transfere essência vital para restaurar rapidamente aliados à beira da morte.',
     ability: {
       id: 'vamp_blood_ritual',
+      vfx: 'blood',
       name: 'Transfusão Sombria',
       description: 'Restaura 195 HP do aliado com menor vida percentual.',
       effectType: 'single_mega_heal',
@@ -255,13 +265,16 @@ export const UNITS: UnitDef[] = [
     description: 'Dispara virotes sombrios em cadência acelerada drenando vitalidade à distância.',
     ability: {
       id: 'vamp_bat_volley',
+      vfx: 'bats',
       name: 'Enxame Noturno',
-      description: 'Dispara projéteis sombrios em até 3 inimigos causando 140% de dano.',
-      effectType: 'piercing_volley',
-      cooldown: 6.2,
-      power: 1.4,
-      radius: 120,
-      color: 0xbe123c,
+      description: 'Invoca 2 morcegos que caçam os inimigos por 9s.',
+      effectType: 'summon',
+      cooldown: 7.5,
+      power: 1,
+      radius: 60,
+      summonId: 'sum_bat',
+      summonCount: 2,
+      color: 0xe11d48,
     },
   },
   {
@@ -280,6 +293,7 @@ export const UNITS: UnitDef[] = [
     description: 'Amaldiçoa grupos inimigos reduzindo velocidade e expondo-os a dano extra.',
     ability: {
       id: 'vamp_dusk_curse',
+      vfx: 'shadow',
       name: 'Maldição do Crepúsculo',
       description: 'Reduz velocidade inimiga em 35% e aumenta dano sofrido em 25% por 4.5s.',
       effectType: 'debuff_hex',
@@ -306,6 +320,7 @@ export const UNITS: UnitDef[] = [
     description: 'Aparece instantaneamente atrás de curandeiros e alvos frágeis para drená-los.',
     ability: {
       id: 'vamp_night_fang',
+      vfx: 'bats',
       name: 'Presa das Sombras',
       description: 'Teleporta ao alvo prioritário causando 250% de dano com roubo de vida.',
       effectType: 'shadow_strike',
@@ -332,6 +347,7 @@ export const UNITS: UnitDef[] = [
     description: 'Sentinela revestido de madeira viva que segura avanços enquanto arqueiros disparam.',
     ability: {
       id: 'elf_bark_bastion',
+      vfx: 'quake',
       name: 'Bastião de Raízes',
       description: 'Ganha escudo natural de 165 HP e provoca inimigos próximos por 3.5s.',
       effectType: 'shield_taunt',
@@ -358,6 +374,7 @@ export const UNITS: UnitDef[] = [
     description: 'Acertos rápidos e críticos constantes em inimigos que rompem a linha de frente.',
     ability: {
       id: 'elf_petal_storm',
+      vfx: 'wind',
       name: 'Tempestade de Lâminas',
       description: 'Golpeia todos os inimigos ao redor causando 180% de dano preciso.',
       effectType: 'heavy_cleave',
@@ -383,6 +400,7 @@ export const UNITS: UnitDef[] = [
     description: 'Canaliza a energia da floresta para curar aliados à longa distância.',
     ability: {
       id: 'elf_bloom_nova',
+      vfx: 'water',
       name: 'Florescimento Vital',
       description: 'Cura o aliado mais ferido e aliados próximos em 125 HP.',
       effectType: 'aoe_heal',
@@ -408,6 +426,7 @@ export const UNITS: UnitDef[] = [
     description: 'Especialista em tiro de longo alcance com flechas energizadas de precisão letal.',
     ability: {
       id: 'elf_starfall_arrows',
+      vfx: 'starfall',
       name: 'Chuva Estelar',
       description: 'Dispara flechas arcanas em até 4 inimigos causando 145% de dano.',
       effectType: 'piercing_volley',
@@ -433,6 +452,7 @@ export const UNITS: UnitDef[] = [
     description: 'Abençoa arqueiros e guerreiros próximos com velocidade e precisão ampliadas.',
     ability: {
       id: 'elf_lunar_blessing',
+      vfx: 'starfall',
       name: 'Bênção Lunar',
       description: 'Concede +25% de dano e +30% de velocidade de ataque a aliados por 4.5s.',
       effectType: 'buff_aura',
@@ -459,6 +479,7 @@ export const UNITS: UnitDef[] = [
     description: 'Emboscador veloz que elimina magos e suportes com golpes críticos mortais.',
     ability: {
       id: 'elf_phantom_cut',
+      vfx: 'wind',
       name: 'Corte Fantasma',
       description: 'Salta no alvo prioritário causando 245% de dano com alta chance crítica.',
       effectType: 'shadow_strike',
@@ -485,6 +506,7 @@ export const UNITS: UnitDef[] = [
     description: 'O defensor mais resistente do reino, capaz de segurar até mesmo chefes.',
     ability: {
       id: 'pal_divine_wall',
+      vfx: 'wings',
       name: 'Muralha Divina',
       description: 'Ganha escudo sagrado de 210 HP e provoca todos os inimigos próximos por 4s.',
       effectType: 'shield_taunt',
@@ -511,6 +533,7 @@ export const UNITS: UnitDef[] = [
     description: 'Cavaleiro radiante que combina alta durabilidade com golpes solares em área.',
     ability: {
       id: 'pal_solar_smite',
+      vfx: 'judgement',
       name: 'Julgamento Solar',
       description: 'Explosão radiante que causa 195% de dano aos inimigos ao redor.',
       effectType: 'heavy_cleave',
@@ -536,6 +559,7 @@ export const UNITS: UnitDef[] = [
     description: 'Mestre da cura sagrada que mantém todo o pelotão de pé contra waves brutais.',
     ability: {
       id: 'pal_holy_chorus',
+      vfx: 'wings',
       name: 'Coro Sagrado',
       description: 'Cura o aliado mais ferido e aliados próximos em 140 HP.',
       effectType: 'aoe_heal',
@@ -561,6 +585,7 @@ export const UNITS: UnitDef[] = [
     description: 'Dispara lanças de luz pura contra inimigos blindados à distância.',
     ability: {
       id: 'pal_light_lances',
+      vfx: 'starfall',
       name: 'Lanças da Aurora',
       description: 'Invoca 3 lanças sagradas causando 145% de dano mágico.',
       effectType: 'piercing_volley',
@@ -586,6 +611,7 @@ export const UNITS: UnitDef[] = [
     description: 'Ergue o estandarte real fortalecendo ataque e resistência dos aliados próximos.',
     ability: {
       id: 'pal_banner_aura',
+      vfx: 'wings',
       name: 'Estandarte Invicto',
       description: 'Concede +24% de dano, +20% de velocidade e escudo leve aos aliados por 5s.',
       effectType: 'buff_aura',
@@ -612,6 +638,7 @@ export const UNITS: UnitDef[] = [
     description: 'Caçador sagrado resistente que elimina ameaças prioritárias na retaguarda inimiga.',
     ability: {
       id: 'pal_zealot_purge',
+      vfx: 'judgement',
       name: 'Expurgo Sagrado',
       description: 'Avança contra o alvo prioritário causando 240% de dano radiante.',
       effectType: 'shadow_strike',
@@ -620,6 +647,7 @@ export const UNITS: UnitDef[] = [
       color: 0xfacc15,
     },
   },
+  ...EXTRA_UNITS,
 ];
 
 export const UNIT_MAP: Record<string, UnitDef> = Object.fromEntries(UNITS.map((u) => [u.id, u]));
