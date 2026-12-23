@@ -236,6 +236,8 @@ export interface BattleSummary {
   outcome: 'victory' | 'defeat';
   reason: 'base_destroyed' | 'rival_destroyed' | 'pvp_victory' | 'pvp_defeat' | 'opponent_left';
   online: boolean;
+  /** Arenas vencidas: jogador e rival */
+  score: [number, number];
   totalWaves: number;
   difficultyName: string;
   wavesCompleted: number;

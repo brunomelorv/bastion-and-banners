@@ -6,6 +6,8 @@ import { RACE_LIST, RACES } from '../data/races';
 import { ArmySnapshot, BattleSummary, RaceId, SpecialAbilityDef, UnitDef, UnitLevel } from '../data/types';
 import { CLASS_LABELS, getUnitsByRace, UNIT_MAP } from '../data/units';
 import { GUARDIAN_LIST } from '../data/guardians';
+import { getSabotageCost, getSabotageCount, MAX_SABOTAGES_PER_WAVE, SABOTAGE_LIST, SabotageId, SABOTAGES } from '../data/sabotage';
+import { ARENAS_TO_WIN, TOTAL_ARENAS } from '../data/schedule';
 import { describeRider, getLeveledDef, getUpgradeCost, MAX_LEVEL } from '../data/upgrades';
 import { CombatUnit } from '../game/core/CombatUnit';
 import { SoundEngine } from '../game/audio/SoundEngine';
@@ -90,6 +92,11 @@ export class GameUI {
   private guardianSection = document.getElementById('guardian-section')!;
   private guardianList = document.getElementById('guardian-list')!;
 
+  private sabotageSection = document.getElementById('sabotage-section')!;
+  private sabotageList = document.getElementById('sabotage-list')!;
+  private sabotageCount = document.getElementById('sabotage-count')!;
+  private hudScore = document.getElementById('hud-score')!;
+
   private inspectorTitle = document.getElementById('inspector-title')!;
   private inspectorClassBadge = document.getElementById('inspector-class-badge')!;
   private inspectorBody = document.getElementById('inspector-body')!;
@@ -101,6 +108,8 @@ export class GameUI {
   private pvpMatchup = document.getElementById('pvp-matchup')!;
   private btnBeginPvp = document.getElementById('btn-begin-pvp') as HTMLButtonElement;
   private pvpCountdown = document.getElementById('pvp-countdown')!;
+  private pvpEyebrow = document.getElementById('pvp-eyebrow')!;
+  private pvpSubtitle = document.getElementById('pvp-subtitle')!;
 
   private resultEmblem = document.getElementById('result-emblem')!;
   private resultEyebrow = document.getElementById('result-eyebrow')!;
@@ -386,12 +395,18 @@ export class GameUI {
 
     this.rivalChip.classList.toggle('hidden', state.phase !== 'prep' && state.phase !== 'wave_combat');
 
+    // A volta da Arena pode acontecer com a apresentação ainda aberta
+    if (state.phase === 'prep' && this.pvpCountdownInterval) {
+      this.clearPvpTimer();
+      this.screenPvpIntro.classList.add('hidden');
+    }
+
     // Fase atual
     const phaseLabels: Record<string, string> = {
       prep: 'Fase de Preparação',
       wave_combat: `Combate • ${state.enemiesRemaining} inimigos`,
-      pvp_intro: 'Arena PvP',
-      pvp_combat: `Arena PvP • ${state.pvpPlayerAlive ?? 0} vs ${state.pvpRivalAlive ?? 0}`,
+      pvp_intro: `Arena ${state.arenaNumber}`,
+      pvp_combat: `Arena ${state.arenaNumber} • ${state.pvpPlayerAlive ?? 0} vs ${state.pvpRivalAlive ?? 0}`,
       victory: 'Vitória!',
       defeat: 'Derrota',
     };
@@ -405,7 +420,8 @@ export class GameUI {
     this.hudBaseHp.textContent = `${state.baseHp}/${state.baseMaxHp}`;
 
     const isPvp = state.phase === 'pvp_intro' || state.phase === 'pvp_combat';
-    this.hudWave.textContent = isPvp ? 'ARENA PVP' : `${state.currentWave} / ${state.totalWaves}`;
+    this.hudWave.textContent = isPvp || state.arenaNext ? `ARENA ${state.arenaNumber}` : `${state.currentWave} / ${state.totalWaves}`;
+    this.hudScore.textContent = `${state.score[0]} x ${state.score[1]}`;
     this.hudUnitCap.textContent = `${state.unitCount} / ${state.maxUnits}`;
 
     // Velocidade
@@ -438,6 +454,7 @@ export class GameUI {
     this.renderWaveOrPvpPreview(state);
     this.renderShop(state);
     this.renderGuardians(state);
+    this.renderSabotage(state);
     this.renderInspector(state);
   }
 
@@ -449,7 +466,7 @@ export class GameUI {
     if (state.phase === 'prep' && online) {
       const left = online.deadline === null ? null : Math.max(0, Math.ceil((online.deadline - this.controller.clock()) / 1000));
       const clock = left === null ? '' : ` (${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')})`;
-      const what = online.step > state.totalWaves ? 'Arena' : `Wave ${online.step}`;
+      const what = state.arenaNext ? `Arena ${state.arenaNumber}` : `Wave ${state.currentWave}`;
       if (!online.connected) text = 'Reconectando...';
       else if (!online.opponentOnline) text = 'Rival sem conexão, aguardando...';
       else if (left === null) text = online.ready ? 'Pronto! Rival ainda em combate' : `Pronto para a ${what}`;
@@ -458,7 +475,7 @@ export class GameUI {
       enabled = !online.ready && online.connected;
     } else if (state.phase === 'prep') {
       const wave = this.controller.getNextWavePreview();
-      text = !wave ? 'Entrar na Arena' : `Iniciar Wave ${wave.waveNumber}${wave.isBossWave ? ' (CHEFE)' : ''}`;
+      text = !wave ? `Entrar na Arena ${state.arenaNumber}` : `Iniciar Wave ${wave.waveNumber}${wave.isBossWave ? ' (CHEFE)' : ''}`;
       enabled = true;
     } else if (state.phase === 'wave_combat') {
       text = `Wave ${state.currentWave} em andamento...`;
@@ -476,7 +493,7 @@ export class GameUI {
     const isPvp = state.phase === 'pvp_intro' || state.phase === 'pvp_combat';
     if (isPvp) {
       const rival = this.controller.getRivalArmy();
-      this.previewTitle.textContent = 'Arena PvP';
+      this.previewTitle.textContent = `Arena ${state.arenaNumber} de ${TOTAL_ARENAS}`;
       this.previewBadge.textContent = 'AUTO BATTLER';
       this.previewBadge.className = 'badge boss-badge';
       this.previewDesc.textContent = rival
@@ -491,10 +508,14 @@ export class GameUI {
 
     const wave = this.controller.getNextWavePreview();
     if (!wave) {
-      this.previewTitle.textContent = 'Todas as Waves Concluídas';
-      this.previewBadge.textContent = `${state.totalWaves} / ${state.totalWaves}`;
-      this.previewBadge.className = 'badge';
-      this.previewDesc.textContent = 'Última preparação: gaste o que sobrou antes de enfrentar o exército rival na Arena.';
+      const [own, foe] = state.score;
+      const decisive = Math.max(own, foe) === ARENAS_TO_WIN - 1;
+      this.previewTitle.textContent = `Arena ${state.arenaNumber} de ${TOTAL_ARENAS}`;
+      this.previewBadge.textContent = `${own} x ${foe}`;
+      this.previewBadge.className = 'badge boss-badge';
+      this.previewDesc.textContent = `Seu exército contra o do rival. ${
+        decisive ? 'Esta pode decidir a partida!' : `Vence a partida quem ganhar ${ARENAS_TO_WIN} Arenas.`
+      } Prepare as tropas e, se der, invoque um guardião.`;
       this.previewEnemies.innerHTML = '';
       return;
     }
@@ -518,6 +539,13 @@ export class GameUI {
         if (!def) return '';
         const trait = def.flying ? ' 🪽' : def.deathBlast ? ' 💥' : '';
         return `<span class="enemy-chip ${def.isBoss ? 'boss' : ''}" title="${def.description}"><img src="${getPortraitUrl(enemyId)}" alt="" />${count}x ${def.name}${trait}</span>`;
+      })
+      .join('');
+    // Reforços pagos pelo rival
+    this.previewEnemies.innerHTML += state.incomingSabotage
+      .map((id) => {
+        const { enemyId, name, description } = SABOTAGES[id];
+        return `<span class="enemy-chip sabotage" title="Sabotagem: ${name}. ${description}">😈 <img src="${getPortraitUrl(enemyId)}" alt="" />+${getSabotageCount(id, wave.waveNumber)}x ${ENEMIES[enemyId].name}</span>`;
       })
       .join('');
   }
@@ -599,6 +627,33 @@ export class GameUI {
       `;
       card.addEventListener('click', () => this.controller.toggleGuardian(g.id));
       this.guardianList.appendChild(card);
+    }
+  }
+
+  private renderSabotage(state: StateChangedPayload): void {
+    const show = state.phase === 'prep' && !state.arenaNext;
+    this.sabotageSection.classList.toggle('hidden', !show);
+    if (!show) return;
+    const wave = state.currentWave;
+    this.sabotageCount.textContent = `${state.sentSabotage.length} / ${MAX_SABOTAGES_PER_WAVE}`;
+    this.sabotageList.innerHTML = '';
+    const sentOf = (id: SabotageId) => state.sentSabotage.filter((s) => s === id).length;
+    for (const s of SABOTAGE_LIST) {
+      const check = this.controller.canSabotage(s.id);
+      const sent = sentOf(s.id);
+      const locked = wave < s.minWave;
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = `guardian-card sabotage-card ${sent ? 'selected' : ''} ${check.ok ? '' : 'disabled'}`;
+      card.dataset.sabotage = s.id;
+      card.title = `${s.name}: ${s.description}\nNão dá ouro ao rival e não pode ser cancelada.${check.reason ? `\n${check.reason}` : ''}`;
+      card.innerHTML = `
+        <img src="${getPortraitUrl(s.enemyId)}" alt="" draggable="false" />
+        <strong>${getSabotageCount(s.id, wave)}x ${s.name}</strong>
+        <span class="shop-cost">${locked ? `🔒 Wave ${s.minWave}` : `${getSabotageCost(s.id, wave)}g`}${sent ? ` • ${sent} ✓` : ''}</span>
+      `;
+      card.addEventListener('click', () => this.controller.sabotage(s.id));
+      this.sabotageList.appendChild(card);
     }
   }
 
@@ -767,6 +822,12 @@ export class GameUI {
   private showPvpIntro(playerArmy: ArmySnapshot, rivalArmy: ArmySnapshot): void {
     const pRace = RACES[playerArmy.raceId];
     const rRace = RACES[rivalArmy.raceId];
+    const { arenaNumber, score } = this.controller.getStateSnapshot();
+    this.pvpEyebrow.textContent = `ARENA ${arenaNumber} DE ${TOTAL_ARENAS} — PLACAR ${score[0]} x ${score[1]}`;
+    this.pvpSubtitle.textContent =
+      score[0] === ARENAS_TO_WIN - 1 && score[1] === ARENAS_TO_WIN - 1
+        ? 'Tudo empatado: quem vencer agora leva a partida!'
+        : `Combate automático entre os dois exércitos. Vence a partida quem ganhar ${ARENAS_TO_WIN} Arenas.`;
 
     this.pvpMatchup.innerHTML = `
       <div class="army-card player-side">
@@ -846,13 +907,17 @@ export class GameUI {
     } else if (isVictory) {
       this.resultSubtitle.textContent = `Seu exército de ${playerRaceName} derrotou ${summary.rivalName} (${rivalRaceName}) na Arena PvP com ${summary.playerSurvivors ?? 0} tropas sobreviventes!`;
     } else {
-      this.resultSubtitle.textContent = `${summary.rivalName} (${rivalRaceName}) venceu o confronto final com ${summary.rivalSurvivors ?? 0} tropas restantes contra seu exército de ${playerRaceName}.`;
+      this.resultSubtitle.textContent = `${summary.rivalName} (${rivalRaceName}) venceu a Arena decisiva com ${summary.rivalSurvivors ?? 0} tropas restantes contra seu exército de ${playerRaceName}.`;
     }
 
     this.resultStats.innerHTML = `
       <div class="result-stat-card">
         <span>Waves (${summary.difficultyName})</span>
         <strong>${summary.wavesCompleted} / ${summary.totalWaves}</strong>
+      </div>
+      <div class="result-stat-card">
+        <span>Placar das Arenas</span>
+        <strong>${summary.score[0]} x ${summary.score[1]}</strong>
       </div>
       <div class="result-stat-card">
         <span>Inimigos Abatidos</span>
@@ -867,12 +932,8 @@ export class GameUI {
         <strong>${summary.baseHpRemaining} / ${summary.baseMaxHp}</strong>
       </div>
       <div class="result-stat-card">
-        <span>Seu Exército (PvP)</span>
-        <strong>${summary.playerSurvivors !== undefined ? `${summary.playerSurvivors} / ${summary.playerArmySize} vivos` : `${summary.playerArmySize} tropas`}</strong>
-      </div>
-      <div class="result-stat-card">
-        <span>Rival (PvP)</span>
-        <strong>${summary.rivalSurvivors !== undefined && summary.rivalArmySize !== undefined ? `${summary.rivalSurvivors} / ${summary.rivalArmySize} vivos` : '—'}</strong>
+        <span>Última Arena (vivos)</span>
+        <strong>${summary.playerSurvivors !== undefined && summary.rivalSurvivors !== undefined ? `${summary.playerSurvivors} x ${summary.rivalSurvivors}` : '—'}</strong>
       </div>
     `;
 

@@ -372,7 +372,8 @@ export class CombatUnit {
     def: EnemyDef,
     x: number,
     y: number,
-    mods: EnemyModifiers = { hp: 1, damage: 1 }
+    mods: EnemyModifiers = { hp: 1, damage: 1 },
+    sabotage = false
   ): CombatUnit {
     return new CombatUnit({
       defId: def.id,
@@ -390,7 +391,7 @@ export class CombatUnit {
       },
       phase2: def.phase2,
       cost: 0,
-      goldReward: def.goldReward,
+      goldReward: sabotage ? 0 : def.goldReward,
       baseDamage: Math.round(def.baseDamage * mods.damage),
       scale: def.scale ?? 1.0,
       primaryColor: def.color,

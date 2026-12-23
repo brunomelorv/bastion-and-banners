@@ -147,6 +147,7 @@ h3,
   font-size: 16px;
   font-weight: 700;
   line-height: 1.15;
+  white-space: nowrap;
 }
 
 .metric-gold .metric-number {
@@ -963,6 +964,26 @@ h3,
   color: #fef3c7;
 }
 
+/* Topo compacto: cabe o placar das Arenas e o texto mais longo do botão online */
+@media (max-width: 1400px) {
+  .top-bar .metric-icon {
+    display: none;
+  }
+  .hud-identity {
+    min-width: 0;
+  }
+  .hud-metrics,
+  .hud-group {
+    gap: 7px;
+  }
+  .metric-card {
+    padding: 6px 9px;
+  }
+  .top-bar .base-bar-bg {
+    width: 56px;
+  }
+}
+
 @media (max-width: 1180px) {
   .race-picker {
     grid-template-columns: 1fr;
@@ -1198,6 +1219,17 @@ h3,
   font-size: 11px;
   line-height: 1.2;
   text-align: center;
+}
+
+/* ==================== SABOTAGEM ==================== */
+.sabotage-card.selected {
+  border-color: #fb7185;
+  background: rgba(225, 29, 72, 0.18);
+}
+
+.enemy-chip.sabotage {
+  border-color: #fb7185;
+  background: rgba(225, 29, 72, 0.2);
 }
 
 /* ==================== SALAS ONLINE ==================== */

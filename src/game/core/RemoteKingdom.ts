@@ -1,4 +1,5 @@
 import { DIFFICULTIES } from '../../data/difficulty';
+import { SabotageId } from '../../data/sabotage';
 import { RaceId } from '../../data/types';
 import { UNIT_MAP } from '../../data/units';
 import { CombatUnit } from './CombatUnit';
@@ -27,6 +28,8 @@ export class RemoteKingdom extends Kingdom {
   private knownTick = 0;
   private buffering = true;
   private arenaArmy: WireArmy | null = null;
+  /** avisa quais sabotagens entraram na wave que acabou de começar */
+  onSabotaged: (ids: SabotageId[]) => void = () => {};
 
   constructor(private readonly match: OnlineMatch, events: EventBus, offsetX: number) {
     super(DIFFICULTIES[match.difficulty], events, offsetX);
@@ -39,8 +42,11 @@ export class RemoteKingdom extends Kingdom {
     this.queue.push(msg);
   }
 
-  getArenaArmy(): WireArmy | null {
-    return this.arenaArmy;
+  /** Exército enviado para a Arena que está abrindo; cada um só vale uma vez. */
+  takeArenaArmy(): WireArmy | null {
+    const army = this.arenaArmy;
+    this.arenaArmy = null;
+    return army;
   }
 
   /** Avança a repetição; acelera se estiver muito atrás. */
@@ -87,19 +93,20 @@ export class RemoteKingdom extends Kingdom {
         this.baseHp = msg.baseHp;
         if (this.fighting) this.endWave();
         this.lastWave = this.currentWave;
-      } else {
+      } else if (msg.k !== 'sabotage') {
         if (this.fighting) return;
         if (msg.k === 'arena') this.arenaArmy = msg.army;
         this.applyArmy(msg.army);
-        if (msg.k === 'wave') this.startWave(msg.wave, msg.baseHp);
+        if (msg.k === 'wave') this.startWave(msg.wave, msg.baseHp, msg.sabotage);
       }
       this.queue.shift();
     }
   }
 
-  private startWave(wave: number, baseHp: number): void {
+  private startWave(wave: number, baseHp: number, sabotage: SabotageId[]): void {
     this.baseHp = baseHp;
     this.currentWave = wave;
+    this.arenaArmy = null;
     this.tick = 0;
     this.knownTick = 0;
     this.buffering = true;
@@ -107,6 +114,8 @@ export class RemoteKingdom extends Kingdom {
     this.map.setRng(rng);
     this.simulator.setRng(rng);
     this.waves.jumpTo(wave);
+    this.sabotage = sabotage;
+    this.onSabotaged(sabotage);
     this.beginWave();
   }
 

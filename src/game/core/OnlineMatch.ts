@@ -2,6 +2,7 @@ import { BALANCE_CONFIG } from '../../data/balance';
 import { DifficultyId } from '../../data/difficulty';
 import { RACES } from '../../data/races';
 import { GuardianId, GUARDIANS } from '../../data/guardians';
+import { MAX_SABOTAGES_PER_WAVE, SabotageId, SABOTAGES } from '../../data/sabotage';
 import { RaceId, UnitLevel } from '../../data/types';
 import { UNIT_MAP } from '../../data/units';
 import { MAX_LEVEL } from '../../data/upgrades';
@@ -31,7 +32,8 @@ export function toWireArmy(units: CombatUnit[], guardian: CombatUnit | null): Wi
  */
 export type PeerMessage =
   | { k: 'army'; army: WireArmy }
-  | { k: 'wave'; wave: number; baseHp: number; army: WireArmy }
+  | { k: 'wave'; wave: number; baseHp: number; army: WireArmy; sabotage: SabotageId[] }
+  | { k: 'sabotage'; id: SabotageId }
   | { k: 'tick'; tick: number }
   | { k: 'recruit'; tick: number; unit: WireUnit }
   | { k: 'end'; tick: number; baseHp: number }
@@ -49,7 +51,7 @@ export interface OnlineMatch {
   opponent: { name: string; raceId: RaceId };
   send(msg: PeerMessage): void;
   ready(step: number): void;
-  waveDone(wave: number): void;
+  waveDone(step: number): void;
   citadelFell(): void;
   arenaResult(winner: 0 | 1): void;
 }
@@ -77,6 +79,12 @@ function parseArmy(raw: unknown, raceId: RaceId): WireArmy | null {
   return { units: units as WireUnit[], guardian: guardian as GuardianId | null };
 }
 
+const isSabotageId = (v: unknown): v is SabotageId => typeof v === 'string' && has(SABOTAGES, v);
+
+function parseSabotages(raw: unknown): SabotageId[] | null {
+  return Array.isArray(raw) && raw.length <= MAX_SABOTAGES_PER_WAVE && raw.every(isSabotageId) ? raw : null;
+}
+
 /** Confere o que chegou da rede; mensagens inválidas são descartadas. */
 export function parsePeerMessage(raw: unknown, raceId: RaceId): PeerMessage | null {
   const m = raw as Record<string, unknown> | null;
@@ -91,10 +99,13 @@ export function parsePeerMessage(raw: unknown, raceId: RaceId): PeerMessage | nu
     }
     case 'wave': {
       const army = parseArmy(m.army, raceId);
-      return army && hpOk && isInt(m.wave, 1, 99)
-        ? { k: 'wave', wave: m.wave, baseHp: m.baseHp as number, army }
+      const sabotage = parseSabotages(m.sabotage);
+      return army && sabotage && hpOk && isInt(m.wave, 1, 99)
+        ? { k: 'wave', wave: m.wave, baseHp: m.baseHp as number, army, sabotage }
         : null;
     }
+    case 'sabotage':
+      return isSabotageId(m.id) ? { k: 'sabotage', id: m.id } : null;
     case 'tick':
       return tickOk ? { k: 'tick', tick: m.tick as number } : null;
     case 'end':

@@ -49,7 +49,15 @@
             <span class="metric-icon">⚔️</span>
             <div class="metric-values">
               <span class="metric-label">Wave</span>
-              <span id="hud-wave" class="metric-number">1 / 20</span>
+              <span id="hud-wave" class="metric-number">1 / 30</span>
+            </div>
+          </div>
+
+          <div class="metric-card metric-score" title="Arenas vencidas: você x rival. Quem ganhar 2 vence a partida">
+            <span class="metric-icon">🏆</span>
+            <div class="metric-values">
+              <span class="metric-label">Arenas</span>
+              <span id="hud-score" class="metric-number">0 x 0</span>
             </div>
           </div>
 
@@ -126,6 +134,15 @@
             <div id="guardian-list" class="guardian-list"></div>
           </section>
 
+          <!-- Sabotagem: monstros pagos para a próxima wave do rival -->
+          <section id="sabotage-section" class="panel-section sabotage-section">
+            <div class="panel-header">
+              <h3>Sabotar o Rival</h3>
+              <span id="sabotage-count" class="passive-pill" title="Sabotagens enviadas para a próxima wave do rival">0 / 3</span>
+            </div>
+            <div id="sabotage-list" class="guardian-list"></div>
+          </section>
+
           <!-- Inspector (Hover or Selected Unit) -->
           <section id="inspector-section" class="panel-section inspector-section">
             <div class="panel-header">
@@ -153,7 +170,7 @@
             <div class="brand-crest">⚜️</div>
             <h1>Bastion &amp; Banners</h1>
             <p class="subtitle">
-              Fantasy Tower Defense Auto Battler — Escolha sua raça, resista às mesmas 20 waves que o reino rival e decida tudo na Arena.
+              Fantasy Tower Defense Auto Battler — Escolha sua raça, resista às mesmas 30 waves que o reino rival, sabote a defesa dele e vença 2 de 3 Arenas.
             </p>
           </div>
 
@@ -170,9 +187,9 @@
               <span>•</span>
               <span>🛡️ Até 20 tropas</span>
               <span>•</span>
-              <span>🐉 Chefes nas Waves 5, 10, 15 e 20</span>
+              <span>🐉 Chefes a cada 5 Waves</span>
               <span>•</span>
-              <span>⚔️ Arena PvP Automática</span>
+              <span>⚔️ Arena a cada 10 Waves: vence quem ganhar 2</span>
             </div>
             <div class="race-modal-actions">
               <button id="btn-open-lobby" class="btn btn-secondary btn-lg">🌐 Jogar online</button>
@@ -239,11 +256,9 @@
       <!-- Screen: PvP Transition Overlay -->
       <div id="screen-pvp-intro" class="overlay-screen hidden">
         <div class="modal-shell pvp-intro-modal">
-          <span class="eyebrow-tag">FASE FINAL — ARENA PVP</span>
+          <span id="pvp-eyebrow" class="eyebrow-tag">ARENA</span>
           <h2>Confronto dos Exércitos</h2>
-          <p class="subtitle">
-            Sua cidadela sobreviveu às 20 waves! Os exércitos agora entram na Arena para um combate automático decisivo.
-          </p>
+          <p id="pvp-subtitle" class="subtitle"></p>
           <div id="pvp-matchup" class="pvp-matchup"></div>
           <div class="pvp-intro-actions">
             <button id="btn-begin-pvp" class="btn btn-primary btn-lg">

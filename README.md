@@ -1,6 +1,6 @@
 # Bastion & Banners
 
-Tower defense com auto battler em um mundo de fantasia. Escolha uma raça, monte seu exército e defenda a cidadela por 20 waves, enquanto um reino rival enfrenta as mesmas hordas ao seu lado. O rival pode ser o computador ou outra pessoa, em uma sala online. Se os dois resistirem, os exércitos se encontram na arena.
+Tower defense com auto battler em um mundo de fantasia. Escolha uma raça, monte seu exército e defenda a cidadela por 30 waves, enquanto um reino rival enfrenta as mesmas hordas ao seu lado. O rival pode ser o computador ou outra pessoa, em uma sala online. A cada 10 waves os exércitos se encontram na arena, e quem vencer duas ganha a partida.
 
 Feito com TypeScript, Phaser 3 e Vite. Personagens, cenários, efeitos e sons são gerados por código, sem arquivos de imagem ou áudio.
 
@@ -47,7 +47,8 @@ O servidor (`server/`) precisa ficar ligado, então hospedagens só de arquivos,
 2. Compre tropas e posicione em qualquer ponto livre do campo. O limite é de 20.
 3. Inicie a wave. O combate é automático, mas você ainda pode recrutar reforços.
 4. Entre as waves, use o ouro para evoluir tropas até o nível 3, com novos atributos, visual e magias mais fortes, ou invocar um guardião para a próxima batalha.
-5. Vença destruindo o exército rival na arena, ou antes disso, se a cidadela dele cair.
+5. Sabote o rival: pague para mandar monstros extras na próxima wave dele.
+6. Vença duas das três arenas (depois das waves 10, 20 e 30), ou antes disso, se a cidadela do rival cair.
 
 ### Controles
 
@@ -93,6 +94,16 @@ Criaturas poderosas compradas com ouro. Lutam uma única batalha e não ocupam v
 | Espírito da Aurora | 500 | Cura o exército |
 | Dragão Ancestral | 900 | Meteoros em área; bom contra chefes e na arena |
 
+## Sabotagem
+
+Monstros pagos com ouro que reforçam a próxima wave do rival. Ele vê o que está chegando e não ganha ouro ao derrotá-los. São até 3 por wave, sem cancelamento, e não dá para sabotar a etapa da arena. O rival do computador também sabota.
+
+| Sabotagem | A partir da wave | Quantidade (waves 1–10 / 11–20 / 21–30) | Preço |
+|---|---|---|---|
+| Praga Explosiva | 3 | 3 / 7 / 10 carniçais | 80 / 220 / 360 |
+| Revoada | 4 | 4 / 8 / 12 gárgulas | 150 / 340 / 520 |
+| Colosso de Cerco | 7 | 1 / 2 / 3 colossos | 280 / 480 / 700 |
+
 ## Inimigos para ficar de olho
 
 - **Carniçal Explosivo:** explode ao morrer e fere as tropas próximas.
@@ -102,7 +113,9 @@ Criaturas poderosas compradas com ouro. Lutam uma única batalha e não ocupam v
 - **Colosso de Cerco:** lento, mas destrói a cidadela em poucos golpes.
 - **Arauto do Vazio:** deixa grupos de tropas lentos e vulneráveis.
 - **Rainha Lich Veyra:** chefe da wave 15, congela tropas agrupadas.
-- **Azgaroth, Devorador de Reinos:** chefe final da wave 20.
+- **Azgaroth, Devorador de Reinos:** chefe da wave 20.
+- **Ignar, Senhor das Cinzas:** chefe da wave 25, queima tropas agrupadas de longe.
+- **Nihil, o Último Rei:** chefe final da wave 30, que chama colossos quando está ferido.
 
 ## Estrutura do código
 
@@ -119,7 +132,7 @@ src/
 server/            Servidor das salas e do jogo pronto
 ```
 
-Para mexer no balanceamento, comece por `src/data/balance.ts` e `src/data/difficulty.ts`.
+Para mexer no balanceamento, comece por `src/data/balance.ts`, `src/data/difficulty.ts` e `src/data/sabotage.ts`.
 
 ## Estado atual
 

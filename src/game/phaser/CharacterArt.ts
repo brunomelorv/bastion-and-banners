@@ -160,6 +160,8 @@ const LOOKS: Record<string, Look> = {
   lich_veyra: { skin: BONE, hair: 0, primary: 0x155e75, secondary: 0x071c26, trim: 0xd9f6ff, eyes: 0x9be8ff, head: 'skull', body: 'robe', weapon: 'scythe', glow: 0x9be8ff, cape: 0x0b3345, bulk: 1.16, regalia: 'elementals' },
   gua_spirit: { skin: 0xfff3d6, hair: 0xffffff, primary: 0xfffaf0, secondary: 0xf0c860, trim: 0xffd84a, eyes: 0xf59e0b, head: 'halo', body: 'robe', weapon: 'sunstaff', glow: 0xffe27a, wings: { kind: 'light', color: 0xffe9a8 } },
   boss_azgaroth: { skin: 0x4a1a5e, hair: 0, primary: 0x1a0a22, secondary: 0x0a040e, trim: 0xff7a1a, eyes: 0xffe14a, head: 'demon', body: 'plate', weapon: 'greataxe', glow: 0xff4a1a, cape: 0x5b1010, bulk: 1.5, wings: { kind: 'bat', color: 0x3b0f4a } },
+  boss_ignar: { skin: 0x5b1a0a, hair: 0, primary: 0x7c2d12, secondary: 0x1c0a06, trim: 0xffb13d, eyes: 0xfff2a8, head: 'flame', body: 'robe', weapon: 'staff', glow: 0xff7a1a, cape: 0x2b0d08, bulk: 1.3, regalia: 'draconians' },
+  boss_nihil: { skin: BONE, hair: 0, primary: 0x131c2e, secondary: 0x05080f, trim: 0x5eead4, eyes: 0x5eead4, head: 'skull', body: 'plate', weapon: 'scythe', glow: 0x2dd4bf, cape: 0x062c2a, bulk: 1.45, wings: { kind: 'bat', color: 0x0b1f2a } },
   ...EXTRA_LOOKS,
   abyssal_knight: { skin: 0x3b0a0a, hair: 0, primary: 0x5b1616, secondary: 0x1c0606, trim: 0xf87171, eyes: 0xff5a36, head: 'hornhelm', body: 'plate', weapon: 'greatsword', glow: 0xef4444, cape: 0x450a0a, bulk: 1.18 },
 };
@@ -1649,12 +1651,13 @@ const HUMANOID_SHEET: SheetSpec = { frame: 92, footX: 0.46, footY: 0.82, res: 2 
 const WINGED_SHEET: SheetSpec = { frame: 112, footX: 0.5, footY: 0.8, res: 2 };
 const LARGE_SHEET: SheetSpec = { frame: 92, footX: 0.46, footY: 0.82, res: 2.6 };
 const LARGE_ENEMIES = ['obsidian_golem', 'armored_ogre', 'warlord_grukk', 'siege_colossus', 'lich_veyra', 'gua_golem'];
+const WINGED_BOSSES = ['boss_azgaroth', 'boss_ignar', 'boss_nihil'];
 const BOSS_SHEET: SheetSpec = { frame: 136, footX: 0.44, footY: 0.86, res: 2.6 };
 
 export function getSheetSpec(defId: string): SheetSpec {
   if (defId === 'boss_malakor' || defId === 'gua_dragon') return BOSS_SHEET;
   if (defId.startsWith('sum_')) return { ...HUMANOID_SHEET, res: 1.6 };
-  if (defId === 'boss_azgaroth') return { ...WINGED_SHEET, res: 2.8 };
+  if (WINGED_BOSSES.includes(defId)) return { ...WINGED_SHEET, res: 2.8 };
   if (defId === 'malakor_spawn' || defId === 'gua_spirit') return WINGED_SHEET;
   if (LARGE_ENEMIES.includes(defId)) return LARGE_SHEET;
   return isWinged(defId) ? WINGED_SHEET : HUMANOID_SHEET;
@@ -1710,7 +1713,7 @@ export function getPortraitUrl(defId: string, level: UnitLevel = 1, size = 96): 
   canvas.width = canvas.height = size;
   const c = canvas.getContext('2d')!;
   const boss = defId === 'boss_malakor' || defId === 'gua_dragon';
-  const winged = defId === 'drc_whelp' || defId === 'malakor_spawn' || defId === 'boss_azgaroth' || defId === 'gua_spirit' || (level > 1 && isWinged(defId));
+  const winged = defId === 'drc_whelp' || defId === 'malakor_spawn' || WINGED_BOSSES.includes(defId) || defId === 'gua_spirit' || (level > 1 && isWinged(defId));
   const view = boss ? 84 : winged ? 88 : level > 1 ? 70 : 58;
   c.scale(size / view, size / view);
   c.translate(view * (winged ? 0.5 : 0.46), boss ? 82 : winged ? 76 : level > 1 ? 69 : 61);

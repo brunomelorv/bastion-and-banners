@@ -1,9 +1,11 @@
 import { ENEMIES } from '../../data/enemies';
-import { WaveDef } from '../../data/types';
+import { WaveDef, WaveSpawnGroup } from '../../data/types';
 import { WAVES } from '../../data/waves';
 
-interface ScheduledSpawn {
+export interface ScheduledSpawn {
   enemyId: string;
+  /** enviado pelo rival: não dá ouro */
+  sabotage: boolean;
   triggerTime: number;
 }
 
@@ -54,16 +56,18 @@ export class WaveManager {
     return this.currentWaveIndex < WAVES.length;
   }
 
-  startCurrentWave(): WaveDef | null {
+  /** Começa a wave atual, somada aos monstros enviados pelo rival. */
+  startCurrentWave(sabotage: WaveSpawnGroup[] = []): WaveDef | null {
     const wave = this.getCurrentWaveDef();
     if (!wave) return null;
 
     this.elapsedInWave = 0;
     this.spawnQueue = [];
-    for (const group of wave.groups) {
+    for (const group of [...wave.groups, ...sabotage]) {
       for (let i = 0; i < group.count; i++) {
         this.spawnQueue.push({
           enemyId: group.enemyId,
+          sabotage: sabotage.includes(group),
           triggerTime: group.startDelay + i * group.interval,
         });
       }
@@ -74,17 +78,17 @@ export class WaveManager {
   }
 
   /**
-   * Avança o relógio da wave e retorna os IDs dos inimigos que devem nascer neste tick.
+   * Avança o relógio da wave e retorna os inimigos que devem nascer neste tick.
    */
-  update(dt: number): string[] {
+  update(dt: number): ScheduledSpawn[] {
     if (!this.active) return [];
     this.elapsedInWave += dt;
-    const due: string[] = [];
+    const due: ScheduledSpawn[] = [];
 
     while (this.spawnQueue.length > 0 && this.spawnQueue[0].triggerTime <= this.elapsedInWave) {
       const next = this.spawnQueue.shift()!;
       if (ENEMIES[next.enemyId]) {
-        due.push(next.enemyId);
+        due.push(next);
       }
     }
 

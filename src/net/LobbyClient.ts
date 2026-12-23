@@ -39,6 +39,7 @@ type ServerMatchMessage =
   | { k: 'go'; step: number }
   | { k: 'peer'; d: unknown }
   | { k: 'peerReady'; step: number }
+  | { k: 'round'; winner: 0 | 1; wins: [number, number] }
   | { k: 'result'; winner: 0 | 1; reason: MatchEndReason };
 
 export type LobbyStatus = 'offline' | 'connecting' | 'online' | 'reconnecting';
@@ -54,6 +55,8 @@ export interface LobbyHandlers {
   onPeer(data: unknown): void;
   onPeerReady(): void;
   onPeerOnline(online: boolean): void;
+  /** resultado de uma Arena; se decidir a partida, `onResult` vem logo depois */
+  onRound(winner: 0 | 1, wins: [number, number]): void;
   onResult(winner: 0 | 1, reason: MatchEndReason): void;
   /** a sessão não pôde ser recuperada */
   onLost(): void;
@@ -243,7 +246,7 @@ export class LobbyClient {
           opponent: { name: m.opponent.name, raceId: m.opponent.race },
           send: (d: PeerMessage) => this.sendMatch({ k: 'peer', d }),
           ready: (step) => this.sendMatch({ k: 'ready', step }),
-          waveDone: (wave) => this.sendMatch({ k: 'done', wave }),
+          waveDone: (step) => this.sendMatch({ k: 'done', step }),
           citadelFell: () => this.sendMatch({ k: 'down' }),
           arenaResult: (winner) => this.sendMatch({ k: 'arena', winner }),
         });
@@ -259,6 +262,9 @@ export class LobbyClient {
         break;
       case 'peerReady':
         this.handlers.onPeerReady();
+        break;
+      case 'round':
+        this.handlers.onRound(m.winner, m.wins);
         break;
       case 'result':
         this.handlers.onResult(m.winner, m.reason);

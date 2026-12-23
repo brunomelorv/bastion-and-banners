@@ -460,6 +460,9 @@ export class BattleScene extends Phaser.Scene {
     const fire = flame(cx, base.y - 20, 0.42, 44, false);
     this.decor.push(flame(cx - 20, h - 46, 0.16, 2, true), flame(cx + 20, h - 46, 0.16, 2, true), fire);
     this.citadels[side] = { sprite, fire };
+    // De volta da Arena, a cidadela danificada continua em chamas
+    const hp = side === 'player' ? this.controller.getStateSnapshot().baseHp : this.controller.getRival()?.getBaseHp();
+    if (hp !== undefined && hp < BALANCE_CONFIG.base.maxHp * 0.5) fire.start();
 
     const label = side === 'player' ? 'SEU REINO' : 'REINO RIVAL';
     this.decor.push(

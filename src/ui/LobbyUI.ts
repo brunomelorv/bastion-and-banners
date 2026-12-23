@@ -67,6 +67,7 @@ export class LobbyUI {
       onPeer: (data) => controller.onlinePeerMessage(data),
       onPeerReady: () => controller.setOnlineFlags({ opponentReady: true }),
       onPeerOnline: (opponentOnline) => controller.setOnlineFlags({ opponentOnline }),
+      onRound: (winner, wins) => controller.onlineRound(winner, wins),
       onResult: (winner, reason) => controller.onlineFinish(winner, reason),
       onLost: () => this.onLost(),
     });

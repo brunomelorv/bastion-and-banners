@@ -12,6 +12,8 @@ import {
 } from '../../data/types';
 import { UNIT_MAP } from '../../data/units';
 import { getGuardianPower, GuardianId, GUARDIANS } from '../../data/guardians';
+import { getSabotageCost, MAX_SABOTAGES_PER_WAVE, SabotageId, SABOTAGES, toSpawnGroups } from '../../data/sabotage';
+import { ARENAS_TO_WIN, isArenaNext, nextStep, WAVES_PER_ARENA } from '../../data/schedule';
 import { getUpgradeCost } from '../../data/upgrades';
 import { BattleSimulator } from './BattleSimulator';
 import { CombatUnit } from './CombatUnit';
@@ -32,11 +34,13 @@ export const RIVAL_OFFSET_X = BALANCE_CONFIG.grid.canvasWidth + BALANCE_CONFIG.w
 const TICK_REPORT = 12;
 /** Espera máxima pelo fim da animação da Arena depois que o resultado oficial chega. */
 const ARENA_RESULT_GRACE_MS = 25_000;
+/** Pausa para ver quem ficou de pé antes de voltar da Arena ao reino. */
+const ARENA_EXIT_SECONDS = 3;
 
 /** Situação da partida online para a interface. */
 export interface OnlineStatus {
   opponentName: string;
-  /** etapa em preparação: o número da wave, ou totalWaves + 1 para a Arena */
+  /** etapa em preparação, contando waves e Arenas (ver data/schedule) */
   step: number;
   /** relógio local (ms) em que a etapa começa; null enquanto o rival termina a anterior */
   deadline: number | null;
@@ -55,6 +59,8 @@ interface OnlineState extends OnlineStatus {
   /** cidadela caída: aguarda o servidor encerrar */
   halted: boolean;
   arenaDecided: boolean;
+  /** resultado da Arena já anunciado pelo servidor, à espera desta tela terminar o combate */
+  pendingRound: { winner: 0 | 1; wins: [number, number]; applyAt: number } | null;
   pendingEnd: { winner: 0 | 1; reason: MatchEndReason; applyAt: number } | null;
 }
 
@@ -92,6 +98,13 @@ export class GameController {
 
   private totalEnemiesSlain: number = 0;
   private wavesCompleted: number = 0;
+
+  /** Arenas vencidas: jogador e rival */
+  private score: [number, number] = [0, 0];
+  /** segundos até sair da Arena decidida; null fora dessa pausa */
+  private arenaExit: number | null = null;
+  private incomingSabotage: SabotageId[] = [];
+  private sentSabotage: SabotageId[] = [];
 
   constructor() {
     this.simulator = new BattleSimulator(this.map, this.events);
@@ -167,8 +180,17 @@ export class GameController {
     return this.movingUnitId;
   }
 
+  /** Próxima wave, ou null quando a próxima etapa é uma Arena. */
   getNextWavePreview(): WaveDef | null {
-    return this.waves.getCurrentWaveDef();
+    return this.isArenaNext() ? null : this.waves.getCurrentWaveDef();
+  }
+
+  private arenasDone(): number {
+    return this.score[0] + this.score[1];
+  }
+
+  private isArenaNext(): boolean {
+    return isArenaNext(this.wavesCompleted, this.arenasDone());
   }
 
   getRivalArmy(): ArmySnapshot | null {
@@ -180,6 +202,7 @@ export class GameController {
     this.raceId = raceId;
     this.difficulty = DIFFICULTIES[difficultyId];
     this.ai = new RivalKingdom(raceId, this.difficulty, this.events, RIVAL_OFFSET_X);
+    this.ai.onSabotage = (id) => this.receiveSabotage(id);
     this.rival = this.ai;
     this.phase = 'prep';
     this.simulator.setMode('td');
@@ -223,6 +246,10 @@ export class GameController {
     this.movingUnitId = null;
     this.totalEnemiesSlain = 0;
     this.wavesCompleted = 0;
+    this.score = [0, 0];
+    this.arenaExit = null;
+    this.incomingSabotage = [];
+    this.sentSabotage = [];
   }
 
   toggleGameSpeed(): 1 | 2 {
@@ -476,6 +503,50 @@ export class GameController {
     return true;
   }
 
+  canSabotage(id: SabotageId): { ok: boolean; reason?: string } {
+    if (this.phase !== 'prep') return { ok: false, reason: 'Sabote o rival entre as waves.' };
+    if (this.isArenaNext()) return { ok: false, reason: 'A próxima etapa é a Arena: não há wave para sabotar.' };
+    const wave = this.wavesCompleted + 1;
+    if (wave < SABOTAGES[id].minWave) return { ok: false, reason: `Disponível a partir da Wave ${SABOTAGES[id].minWave}.` };
+    if (this.sentSabotage.length >= MAX_SABOTAGES_PER_WAVE) {
+      return { ok: false, reason: `Limite de ${MAX_SABOTAGES_PER_WAVE} sabotagens por wave.` };
+    }
+    const cost = getSabotageCost(id, wave);
+    return this.economy.canAfford(cost) ? { ok: true } : { ok: false, reason: `Ouro insuficiente (custa ${cost}g).` };
+  }
+
+  /** Paga para reforçar a próxima wave do rival. Não tem volta. */
+  sabotage(id: SabotageId): boolean {
+    const check = this.canSabotage(id);
+    if (!check.ok) {
+      this.events.emit('bannerMessage', { text: check.reason!, tone: 'warning' });
+      return false;
+    }
+    this.economy.spendGold(getSabotageCost(id, this.wavesCompleted + 1));
+    this.sentSabotage.push(id);
+    this.ai?.receiveSabotage(id);
+    this.sendPeer({ k: 'sabotage', id });
+    this.events.emit('bannerMessage', { text: `😈 ${SABOTAGES[id].name} a caminho do rival!`, tone: 'info' });
+    this.emitState();
+    return true;
+  }
+
+  private receiveSabotage(id: SabotageId): void {
+    if (this.incomingSabotage.length >= MAX_SABOTAGES_PER_WAVE) return;
+    this.incomingSabotage.push(id);
+    this.events.emit('bannerMessage', { text: `😈 Sabotagem! O rival mandou: ${SABOTAGES[id].name}.`, tone: 'warning' });
+    this.emitState();
+  }
+
+  /** As sabotagens enviadas entraram em campo no reino rival. */
+  private sabotageLanded(ids: SabotageId[]): void {
+    for (const id of ids) {
+      const i = this.sentSabotage.indexOf(id);
+      if (i !== -1) this.sentSabotage.splice(i, 1);
+    }
+    this.emitState();
+  }
+
   private getDefenders(): CombatUnit[] {
     return this.guardian ? [...this.playerUnits, this.guardian] : this.playerUnits;
   }
@@ -491,18 +562,20 @@ export class GameController {
       return false;
     }
 
-    if (!this.waves.hasMoreWaves()) {
+    if (this.isArenaNext()) {
       this.preparePvpArena();
       return true;
     }
     this.ai?.startWave();
+    this.sentSabotage = [];
     if (this.checkRivalFallen()) return false;
     return this.beginWave();
   }
 
   private beginWave(): boolean {
-    const wave = this.waves.startCurrentWave();
+    const wave = this.waves.startCurrentWave(toSpawnGroups(this.incomingSabotage, this.waves.getCurrentWaveNumber()));
     if (!wave) return false;
+    this.incomingSabotage = [];
 
     this.movingUnitId = null;
     this.enemyUnits = [];
@@ -560,20 +633,20 @@ export class GameController {
     return true;
   }
 
-  private spawnEnemy(enemyId: string, x: number, y: number): void {
+  private spawnEnemy(enemyId: string, x: number, y: number, sabotage = false): void {
     const mods = getEnemyModifiers(this.difficulty, this.waves.getCurrentWaveNumber());
-    this.enemyUnits.push(CombatUnit.fromWaveEnemy(ENEMIES[enemyId], x, y, mods));
+    this.enemyUnits.push(CombatUnit.fromWaveEnemy(ENEMIES[enemyId], x, y, mods, sabotage));
   }
 
   private updateWaveCombat(dt: number): void {
     // 1. Spawna inimigos agendados da wave
     const toSpawn = this.waves.update(dt);
 
-    for (const enemyId of toSpawn) {
+    for (const { enemyId, sabotage } of toSpawn) {
       const def = ENEMIES[enemyId];
       if (!def) continue;
       const spawnPos = this.map.nextSpawnPos(def.isBoss);
-      this.spawnEnemy(enemyId, spawnPos.x, spawnPos.y);
+      this.spawnEnemy(enemyId, spawnPos.x, spawnPos.y, sabotage);
     }
 
     // 2. Simula combate
@@ -581,13 +654,15 @@ export class GameController {
     this.simulator.update(dt, allUnits, {
       onEnemyKilled: (enemy) => {
         this.totalEnemiesSlain += 1;
-        this.economy.addGold(enemy.goldReward);
-        this.events.emit('floatingFeedback', {
-          x: enemy.x,
-          y: enemy.y - 28,
-          text: `+${enemy.goldReward}g`,
-          kind: 'gold',
-        });
+        if (enemy.goldReward > 0) {
+          this.economy.addGold(enemy.goldReward);
+          this.events.emit('floatingFeedback', {
+            x: enemy.x,
+            y: enemy.y - 28,
+            text: `+${enemy.goldReward}g`,
+            kind: 'gold',
+          });
+        }
         this.emitState();
       },
       onBaseHit: (dmg) => {
@@ -650,7 +725,7 @@ export class GameController {
         this.phase = 'prep';
         this.finishOnlineWave(this.online);
       } else {
-        // Depois da última wave há uma preparação final, para gastar o ouro antes da Arena
+        // Antes de cada Arena também há uma preparação, para gastar o ouro
         this.phase = 'prep';
         this.emitState();
       }
@@ -660,10 +735,10 @@ export class GameController {
   private preparePvpArena(): void {
     const ai = this.ai;
     if (!ai) return;
-    // O rival termina a própria wave final antes do confronto
+    // O rival termina a própria wave antes do confronto
     ai.resolveCurrentWave();
     if (this.checkRivalFallen()) return;
-    ai.finishPreparation();
+    ai.finishPreparation(true);
     this.enterArena(ai.getArmy());
   }
 
@@ -711,13 +786,18 @@ export class GameController {
     });
     if (army.guardian) {
       const pos = this.map.getGuardianPos(team);
-      const power = getGuardianPower(this.waves.getTotalWaves() + 1);
+      const power = getGuardianPower(this.wavesCompleted + 1);
       units.push(CombatUnit.fromGuardian(GUARDIANS[army.guardian], team, pos.x, pos.y, power));
     }
     return units;
   }
 
   private updatePvpCombat(dt: number): void {
+    if (this.arenaExit !== null) {
+      this.arenaExit -= dt / this.gameSpeed;
+      if (this.arenaExit <= 0) this.leaveArena();
+      return;
+    }
     this.pvpElapsed += dt;
 
     // Sempre esquerda e depois direita, para o combate ser idêntico nos dois computadores
@@ -747,8 +827,41 @@ export class GameController {
       this.emitState();
       return;
     }
-    if (leftWins) this.finishMatch('victory', 'pvp_victory');
-    else this.finishMatch('defeat', 'pvp_defeat');
+    const score: [number, number] = [...this.score];
+    score[leftWins ? 0 : 1] += 1;
+    this.finishArenaRound(leftWins, score);
+    if (score[0] >= ARENAS_TO_WIN) this.finishMatch('victory', 'pvp_victory');
+    else if (score[1] >= ARENAS_TO_WIN) this.finishMatch('defeat', 'pvp_defeat');
+  }
+
+  /** Marca o ponto da Arena e, se a partida continua, prepara a volta ao reino. */
+  private finishArenaRound(won: boolean, score: [number, number]): void {
+    this.score = score;
+    if (Math.max(...score) < ARENAS_TO_WIN) {
+      this.arenaExit = ARENA_EXIT_SECONDS;
+      this.events.emit('bannerMessage', {
+        text: `${won ? '🏆 Você venceu' : '💀 Você perdeu'} a Arena ${this.arenasDone()}! Placar: ${score[0]} x ${score[1]}`,
+        tone: won ? 'victory' : 'warning',
+      });
+    }
+    this.emitState();
+  }
+
+  private leaveArena(): void {
+    this.arenaExit = null;
+    // Leva de volta o histórico de dano, cura e abates; o guardião lutou a batalha dele
+    if (this.pvpRivalArmy) this.playerUnits.forEach((u, i) => u.inheritStats(this.pvpPlayerUnits[i]));
+    this.pvpPlayerUnits = [];
+    this.pvpRivalUnits = [];
+    this.pvpRivalArmy = null;
+    this.guardian = null;
+    this.rival?.leaveArena();
+    this.selectedFieldUnitId = null;
+    this.simulator.resetRound();
+    this.simulator.setMode('td');
+    this.phase = 'prep';
+    this.events.emit('sceneReset', { mode: 'td' });
+    this.emitState();
   }
 
   // ==================== Partida online ====================
@@ -760,6 +873,7 @@ export class GameController {
     this.gameSpeed = match.speed;
     const remote = new RemoteKingdom(match, this.events, RIVAL_OFFSET_X);
     this.rival = remote;
+    remote.onSabotaged = (ids) => this.sabotageLanded(ids);
     this.online = {
       match,
       remote,
@@ -775,6 +889,7 @@ export class GameController {
       lastTime: this.clock(),
       halted: false,
       arenaDecided: false,
+      pendingRound: null,
       pendingEnd: null,
     };
     this.phase = 'prep';
@@ -799,30 +914,36 @@ export class GameController {
   /** O servidor liberou a etapa para os dois jogadores ao mesmo tempo. */
   onlineGo(step: number): void {
     const o = this.online;
-    if (!o || this.phase !== 'prep') return;
+    if (!o) return;
+    // Esta tela ainda mostrava a Arena anterior: volta já para o reino
+    if (o.pendingRound) this.applyRound(o);
+    if (this.arenaExit !== null) this.leaveArena();
+    if (this.phase !== 'prep') return;
     o.ready = false;
     o.opponentReady = false;
     o.deadline = null;
     o.step = step + 1;
     const army = toWireArmy(this.playerUnits, this.guardian);
 
-    if (step > this.waves.getTotalWaves()) {
+    if (this.isArenaNext()) {
       this.sendPeer({ k: 'arena', army });
       this.selectedShopUnitId = null;
       this.movingUnitId = null;
       const rng = seededRng(roundSeed(o.match.seed, 2, step));
       this.simulator.setRng(rng);
+      o.arenaDecided = false;
       // A Arena abre assim que o exército do rival chegar
       this.phase = 'pvp_intro';
       this.emitState();
       return;
     }
 
-    const rng = seededRng(roundSeed(o.match.seed, o.match.side, step));
+    const wave = this.wavesCompleted + 1;
+    const rng = seededRng(roundSeed(o.match.seed, o.match.side, wave));
     this.map.setRng(rng);
     this.simulator.setRng(rng);
     o.tick = 0;
-    this.sendPeer({ k: 'wave', wave: step, baseHp: this.baseHp, army });
+    this.sendPeer({ k: 'wave', wave, baseHp: this.baseHp, army, sabotage: [...this.incomingSabotage] });
     this.beginWave();
   }
 
@@ -830,13 +951,31 @@ export class GameController {
     const o = this.online;
     if (!o) return;
     const msg = parsePeerMessage(raw, o.match.opponent.raceId);
-    if (msg) o.remote.receive(msg);
+    if (msg?.k === 'sabotage') this.receiveSabotage(msg.id);
+    else if (msg) o.remote.receive(msg);
   }
 
   setOnlineFlags(flags: Partial<Pick<OnlineStatus, 'opponentReady' | 'opponentOnline' | 'connected'>>): void {
     if (!this.online) return;
     Object.assign(this.online, flags);
     this.emitState();
+  }
+
+  /** Placar oficial de uma Arena; espera esta tela terminar de mostrar o combate. */
+  onlineRound(winner: 0 | 1, wins: [number, number]): void {
+    const o = this.online;
+    if (!o) return;
+    o.pendingRound = { winner, wins, applyAt: this.clock() + ARENA_RESULT_GRACE_MS };
+    if (o.arenaDecided) this.applyRound(o);
+  }
+
+  private applyRound(o: OnlineState): void {
+    const round = o.pendingRound;
+    if (!round) return;
+    o.pendingRound = null;
+    o.arenaDecided = true;
+    const { side } = o.match;
+    this.finishArenaRound(round.winner === side, [round.wins[side], round.wins[1 - side]]);
   }
 
   /** Resultado oficial, decidido pelo servidor. */
@@ -880,7 +1019,7 @@ export class GameController {
 
   private finishOnlineWave(o: OnlineState): void {
     this.sendPeer({ k: 'end', tick: o.tick, baseHp: this.baseHp });
-    o.match.waveDone(this.wavesCompleted);
+    o.match.waveDone(nextStep(this.wavesCompleted, this.arenasDone()) - 1);
     this.emitState();
   }
 
@@ -901,6 +1040,7 @@ export class GameController {
       if (performance.now() - startedAt > 24) break;
     }
 
+    if (o.pendingRound && now >= o.pendingRound.applyAt) this.applyRound(o);
     if (o.pendingEnd && (o.arenaDecided || now >= o.pendingEnd.applyAt)) {
       const { winner, reason } = o.pendingEnd;
       o.pendingEnd = null;
@@ -918,9 +1058,9 @@ export class GameController {
       this.updateWaveCombat(ONLINE_STEP);
       if (this.phase === 'wave_combat' && o.tick % TICK_REPORT === 0) this.sendPeer({ k: 'tick', tick: o.tick });
     } else if (this.phase === 'pvp_intro' && !this.pvpRivalArmy) {
-      const army = o.remote.getArenaArmy();
+      const army = o.remote.takeArenaArmy();
       if (army) this.enterArena(army);
-    } else if (this.phase === 'pvp_combat' && !o.arenaDecided) {
+    } else if (this.arenaExit !== null || (this.phase === 'pvp_combat' && !o.arenaDecided)) {
       this.updatePvpCombat(ONLINE_STEP);
     }
   }
@@ -945,6 +1085,7 @@ export class GameController {
       outcome,
       reason,
       online: this.online !== null,
+      score: [...this.score],
       totalWaves: this.waves.getTotalWaves(),
       wavesCompleted: this.wavesCompleted,
       playerRace: this.raceId ?? 'orcs',
@@ -996,6 +1137,11 @@ export class GameController {
       selectedFieldUnitId: this.selectedFieldUnitId,
       movingUnitId: this.movingUnitId,
       guardian: this.getGuardianId(),
+      arenaNext: this.raceId !== null && this.isArenaNext(),
+      arenaNumber: Math.max(1, Math.ceil(this.wavesCompleted / WAVES_PER_ARENA)),
+      score: [...this.score],
+      incomingSabotage: [...this.incomingSabotage],
+      sentSabotage: [...this.sentSabotage],
       online: this.online,
       enemiesRemaining: this.enemyUnits.length + this.waves.getPendingSpawnCount(),
       pvpPlayerAlive:

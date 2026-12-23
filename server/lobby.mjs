@@ -11,8 +11,10 @@ export const WS_PATH = '/lobby';
 
 const RACES = ['orcs', 'vampires', 'elves', 'paladins', 'undead', 'dwarves', 'draconians', 'demons', 'elementals', 'beasts', 'darkelves', 'celestials'];
 const DIFFICULTIES = ['normal', 'hard', 'nightmare'];
-const TOTAL_WAVES = 20;
-const ARENA_STEP = TOTAL_WAVES + 1;
+/** Mesmo calendário de src/data/schedule.ts: 10 waves, uma Arena, e assim por diante. */
+const WAVES_PER_ARENA = 10;
+const ARENAS_TO_WIN = 2;
+const isArena = (step) => step % (WAVES_PER_ARENA + 1) === 0;
 /** Sem letras e números que se confundem (0/O, 1/I/L). */
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const MAX_ROOMS = 200;
@@ -26,8 +28,8 @@ const DEFAULT_TIMING = {
   arenaPrepMs: 40_000,
   /** tempo para reconectar antes de perder a partida ou o lugar na sala */
   graceMs: 45_000,
-  /** espera pelo resultado do anfitrião antes de aceitar o do convidado */
-  guestResultMs: 15_000,
+  /** espera pelo fim da Arena na outra tela antes de seguir só com o primeiro resultado */
+  arenaResultMs: 15_000,
   heartbeatMs: 10_000,
 };
 
@@ -165,6 +167,8 @@ export function attachLobby(httpServer, timing = {}) {
       readyFor: [0, 0],
       done: [0, 0],
       timer: null,
+      wins: [0, 0],
+      arenaResults: [null, null],
       resultTimer: null,
       expired: false,
     };
@@ -190,7 +194,7 @@ export function attachLobby(httpServer, timing = {}) {
     match.step = step;
     match.expired = false;
     match.going = false;
-    const ms = step === 1 ? T.firstPrepMs : step === ARENA_STEP ? T.arenaPrepMs : T.prepMs;
+    const ms = step === 1 ? T.firstPrepMs : isArena(step) ? T.arenaPrepMs : T.prepMs;
     const until = Date.now() + ms;
     for (const p of match.players) reliable(p, { k: 'prep', step, until });
     clearTimeout(match.timer);
@@ -210,6 +214,22 @@ export function attachLobby(httpServer, timing = {}) {
     match.going = true;
     clearTimeout(match.timer);
     for (const p of match.players) reliable(p, { k: 'go', step: match.step });
+  }
+
+  /** Encerra a Arena atual: abre a próxima etapa ou, com duas vitórias, termina a partida. */
+  function finishArena(room) {
+    const match = room.match;
+    if (!match) return;
+    clearTimeout(match.resultTimer);
+    match.resultTimer = null;
+    // Os dois calculam o mesmo combate; em caso de divergência vale o do anfitrião
+    const winner = match.arenaResults[0] ?? match.arenaResults[1];
+    match.arenaResults = [null, null];
+    match.wins[winner] += 1;
+    for (const p of match.players) reliable(p, { k: 'round', winner, wins: match.wins });
+    if (match.wins[winner] >= ARENAS_TO_WIN) return finish(room, winner, 'arena');
+    match.done = [match.step, match.step];
+    openPrep(room, match.step + 1);
   }
 
   function finish(room, winner, reason) {
@@ -241,17 +261,17 @@ export function attachLobby(httpServer, timing = {}) {
         reliable(foe, { k: 'peerReady', step: m.step });
         return tryGo(room);
       case 'done':
-        if (!match.going || m.wave !== match.step || match.step === ARENA_STEP) return;
-        match.done[side] = m.wave;
+        if (!match.going || m.step !== match.step || isArena(match.step)) return;
+        match.done[side] = m.step;
         if (match.done.every((w) => w === match.step)) openPrep(room, match.step + 1);
         return;
       case 'down':
         return finish(room, 1 - side, 'citadel');
       case 'arena':
-        if (match.step !== ARENA_STEP || !match.going || (m.winner !== 0 && m.winner !== 1)) return;
-        // Os dois calculam o mesmo combate; em caso de divergência vale o do anfitrião
-        if (side === 0) return finish(room, m.winner, 'arena');
-        match.resultTimer ??= setTimeout(() => finish(room, m.winner, 'arena'), T.guestResultMs);
+        if (!isArena(match.step) || !match.going || (m.winner !== 0 && m.winner !== 1)) return;
+        match.arenaResults[side] ??= m.winner;
+        if (match.arenaResults.every((w) => w !== null)) return finishArena(room);
+        match.resultTimer ??= setTimeout(() => finishArena(room), T.arenaResultMs);
         return;
     }
   }

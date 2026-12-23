@@ -10,6 +10,7 @@ import {
 } from '../../data/types';
 
 import type { GuardianId } from '../../data/guardians';
+import type { SabotageId } from '../../data/sabotage';
 import type { OnlineStatus } from './GameController';
 
 export interface FloatingFeedbackEvent {
@@ -77,6 +78,16 @@ export interface StateChangedPayload {
   movingUnitId: string | null;
   enemiesRemaining: number;
   guardian: GuardianId | null;
+  /** a próxima etapa é uma Arena, e não uma wave */
+  arenaNext: boolean;
+  /** Arena atual ou seguinte, a partir de 1 */
+  arenaNumber: number;
+  /** Arenas vencidas: jogador e rival */
+  score: [number, number];
+  /** monstros que o rival mandou para a próxima wave do jogador */
+  incomingSabotage: SabotageId[];
+  /** monstros que o jogador mandou e ainda não chegaram ao rival */
+  sentSabotage: SabotageId[];
   online: OnlineStatus | null;
   pvpPlayerAlive?: number;
   pvpRivalAlive?: number;

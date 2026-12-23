@@ -2,6 +2,8 @@ import { DIFFICULTIES, DifficultyDef } from '../../data/difficulty';
 import { RIVAL_BUILD_ORDER, RIVAL_TITLES } from '../../data/pvpRivals';
 import { RACE_LIST } from '../../data/races';
 import { GUARDIAN_LIST } from '../../data/guardians';
+import { getSabotageCost, SABOTAGE_LIST, SabotageId } from '../../data/sabotage';
+import { isArenaNext, WAVES_PER_ARENA } from '../../data/schedule';
 import { GridCell, RaceId, UnitLevel } from '../../data/types';
 import { getUnitsByRace, UNIT_MAP } from '../../data/units';
 import { getUpgradeCost, MAX_LEVEL } from '../../data/upgrades';
@@ -26,6 +28,8 @@ export class RivalKingdom extends Kingdom {
   private readonly mirrored = Math.random() < 0.5;
   private buildIndex = 0;
   private thinkTimer = THINK_INTERVAL;
+  /** chamado quando o computador paga para sabotar a próxima wave do jogador */
+  onSabotage: (id: SabotageId) => void = () => {};
 
   constructor(playerRace: RaceId, difficulty: DifficultyDef = DIFFICULTIES.normal, events: EventBus, offsetX: number) {
     super(difficulty, events, offsetX);
@@ -39,6 +43,11 @@ export class RivalKingdom extends Kingdom {
     return toWireArmy(this.units, this.guardian);
   }
 
+  /** Monstros enviados pelo jogador para a próxima wave deste reino. */
+  receiveSabotage(id: SabotageId): void {
+    this.sabotage.push(id);
+  }
+
   /** Começa a próxima wave; se a anterior ainda não acabou, resolve o resto dela antes. */
   startWave(): void {
     this.resolveCurrentWave();
@@ -48,8 +57,8 @@ export class RivalKingdom extends Kingdom {
   }
 
   /** Gasta de uma vez todo o ouro que ainda daria para usar. */
-  finishPreparation(): void {
-    this.considerGuardian();
+  finishPreparation(arena = false): void {
+    this.considerGuardian(arena);
     while (this.spendNext());
   }
 
@@ -81,7 +90,9 @@ export class RivalKingdom extends Kingdom {
     }
     if (this.isWaveOver()) {
       const done = this.endWave();
-      if (done) this.economy.addGold(Math.round(done.completionReward * this.difficulty.rivalIncome));
+      if (!done) return;
+      this.economy.addGold(Math.round(done.completionReward * this.difficulty.rivalIncome));
+      this.considerSabotage();
     }
   }
 
@@ -125,16 +136,31 @@ export class RivalKingdom extends Kingdom {
   }
 
   /** Nos chefes e na Arena (ou com o exército completo), invoca o melhor guardião que o ouro permitir. */
-  private considerGuardian(): void {
+  private considerGuardian(arena: boolean): void {
     if (this.guardian || this.units.length < this.economy.getMaxUnits() || this.units.some((u) => u.level === 1)) return;
     const maxed = this.units.every((u) => u.level === MAX_LEVEL);
     const wave = this.waves.getCurrentWaveDef();
-    if (!maxed && wave && !wave.isBossWave) return;
+    if (!maxed && !arena && wave && !wave.isBossWave) return;
     const best = [...GUARDIAN_LIST].sort((a, b) => b.cost - a.cost).find((g) => this.economy.canAfford(g.cost));
     if (!best) return;
     this.economy.spendGold(best.cost);
     this.summonGuardian(best.id, this.waves.getCompletedCount() + 1);
     this.notify();
+  }
+
+  /** De vez em quando troca parte do ouro por monstros na próxima wave do jogador. */
+  private considerSabotage(): void {
+    const done = this.waves.getCompletedCount();
+    // Antes de uma Arena não há wave para sabotar
+    if (isArenaNext(done, Math.ceil(done / WAVES_PER_ARENA) - 1)) return;
+    if (Math.random() >= this.difficulty.rivalSabotage) return;
+    const options = SABOTAGE_LIST.filter(
+      (s) => done + 1 >= s.minWave && this.economy.canAfford(getSabotageCost(s.id, done + 1))
+    );
+    if (options.length === 0) return;
+    const { id } = options[Math.floor(Math.random() * options.length)];
+    this.economy.spendGold(getSabotageCost(id, done + 1));
+    this.onSabotage(id);
   }
 
   private findFreeSlot(front: boolean): GridCell | null {

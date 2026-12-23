@@ -2,6 +2,7 @@ import { BALANCE_CONFIG } from '../../data/balance';
 import { getEnemyModifiers, DifficultyDef } from '../../data/difficulty';
 import { ENEMIES } from '../../data/enemies';
 import { getGuardianPower, GuardianId, GUARDIANS } from '../../data/guardians';
+import { SabotageId, toSpawnGroups } from '../../data/sabotage';
 import { RaceId, WaveDef } from '../../data/types';
 import { BattleSimulator } from './BattleSimulator';
 import { CombatUnit } from './CombatUnit';
@@ -30,6 +31,8 @@ export abstract class Kingdom {
   protected enemies: CombatUnit[] = [];
   protected baseHp: number = BALANCE_CONFIG.base.maxHp;
   protected guardian: CombatUnit | null = null;
+  /** sabotagens recebidas, à espera da próxima wave */
+  protected sabotage: SabotageId[] = [];
   protected fighting = false;
   protected muted = false;
 
@@ -96,6 +99,12 @@ export abstract class Kingdom {
     };
   }
 
+  /** De volta da Arena: o guardião invocado para ela vai embora. */
+  leaveArena(): void {
+    this.guardian = null;
+    this.notify();
+  }
+
   protected getDefenders(): CombatUnit[] {
     return this.guardian ? [...this.units, this.guardian] : this.units;
   }
@@ -106,8 +115,9 @@ export abstract class Kingdom {
   }
 
   protected beginWave(): WaveDef | null {
-    const wave = this.waves.startCurrentWave();
+    const wave = this.waves.startCurrentWave(toSpawnGroups(this.sabotage, this.waves.getCurrentWaveNumber()));
     if (!wave) return null;
+    this.sabotage = [];
     this.enemies = [];
     this.simulator.resetRound();
     for (const u of this.getDefenders()) u.restoreForNewRound();
@@ -119,12 +129,11 @@ export abstract class Kingdom {
   /** Um passo da wave: nascimentos, combate e danos à cidadela. */
   protected stepWave(dt: number): void {
     const wave = this.waves.getCurrentWaveNumber();
-    const spawn = (id: string, x: number, y: number) =>
-      this.enemies.push(CombatUnit.fromWaveEnemy(ENEMIES[id], x, y, getEnemyModifiers(this.difficulty, wave)));
+    const mods = getEnemyModifiers(this.difficulty, wave);
 
-    for (const id of this.waves.update(dt)) {
-      const pos = this.map.nextSpawnPos(ENEMIES[id].isBoss);
-      spawn(id, pos.x, pos.y);
+    for (const { enemyId, sabotage } of this.waves.update(dt)) {
+      const pos = this.map.nextSpawnPos(ENEMIES[enemyId].isBoss);
+      this.enemies.push(CombatUnit.fromWaveEnemy(ENEMIES[enemyId], pos.x, pos.y, mods, sabotage));
     }
     this.simulator.update(dt, [...this.getDefenders(), ...this.enemies], {
       onEnemyKilled: (enemy) => {
@@ -132,7 +141,7 @@ export abstract class Kingdom {
         this.notify();
       },
       onBaseHit: (dmg) => this.damageBase(dmg),
-      onSummon: spawn,
+      onSummon: (id, x, y) => this.enemies.push(CombatUnit.fromWaveEnemy(ENEMIES[id], x, y, mods)),
     });
     this.enemies = this.enemies.filter((e) => e.alive);
   }
